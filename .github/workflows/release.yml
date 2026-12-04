@@ -45,7 +45,9 @@ jobs:
           PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           for name in pgeye pgeye-agent; do
-            image="ghcr.io/${GITHUB_REPOSITORY,,}${name#pgeye}"
+            package=app
+            if [[ "$name" == pgeye-agent ]]; then package=agent; fi
+            image="ghcr.io/${GITHUB_REPOSITORY,,}/$package"
             digest=$(jq -er --arg name "$name" '.images[$name]' images.json)
             tags=(--tag "$image:$GITHUB_SHA")
             if [[ "$PRERELEASE" == false ]]; then tags+=(--tag "$image:latest"); fi

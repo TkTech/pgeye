@@ -35,7 +35,7 @@ config/static/spa/
 .env.local
 .pgeye-demo/
 pgeye-agent.toml
-local_settings.py
+**/local_settings.py
 
 _*.md
 .claude/
@@ -44,7 +44,6 @@ _*.md
 .agents/
 .codex/
 .state/
-.env.*
-!.env.example
+**/.env*
 artifacts/
 .pnpm-store/
