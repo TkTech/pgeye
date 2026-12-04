@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedASGIResponse as ClientResponse
     from pytest import MonkeyPatch
 
-    from apps.accounts.models import Organization
+    from apps.accounts.models import Organization, User
     from apps.targets.models import Target
 
 HEADERS = {"X-CSRFToken": "test-csrf-token"}
@@ -68,6 +68,29 @@ async def test_list_targets_scoped_to_active_org(
     names = [t["name"] for t in r.json()]
     assert "test-target" in names
     assert "other-target" not in names
+
+
+async def test_unverified_session_cannot_issue_tokens(
+    authed_client: AsyncClient, user: User, target: Target
+) -> None:
+    """Block token changes from an existing session with an unverified login address."""
+    from allauth.account.models import EmailAddress
+
+    await EmailAddress.objects.filter(user=user).aupdate(verified=False)
+    await EmailAddress.objects.acreate(user=user, email="other@example.com", verified=True)
+    authed_client.cookies["pgeye_csrf"] = "test-csrf-token"
+    create = await authed_client.post(
+        "/api/targets",
+        data={"name": "unverified"},
+        content_type="application/json",
+        headers=HEADERS,
+    )
+    rotate = await authed_client.post(f"/api/targets/{target.pk}/rotate-token", headers=HEADERS)
+    assert create.status_code == rotate.status_code == 403
+    assert not await Target.objects.filter(name="unverified").aexists()
+    old_hash = target.ingest_token_hash
+    await target.arefresh_from_db()
+    assert target.ingest_token_hash == old_hash
 
 
 async def test_rotate_token_invalidates_old(authed_client: AsyncClient, target: Target) -> None:

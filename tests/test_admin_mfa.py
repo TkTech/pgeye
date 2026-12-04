@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
 from allauth.account.authentication import AUTHENTICATION_METHODS_SESSION_KEY
+from allauth.account.models import EmailAddress
 from allauth.mfa.models import Authenticator
 from asgiref.sync import sync_to_async
 from django.contrib import admin
@@ -115,6 +116,9 @@ async def test_totp_enrollment_ends_other_sessions(authed_client: AsyncClient, u
     bystander = AsyncClient()
     stranger = await sync_to_async(type(user).objects.create_user)(
         email="stranger@x.com", password=PASSWORD
+    )
+    await EmailAddress.objects.acreate(
+        user=stranger, email=stranger.email, primary=True, verified=True
     )
     assert (await _login(bystander, stranger.email)).status_code == 200
 

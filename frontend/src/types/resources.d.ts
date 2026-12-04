@@ -356,6 +356,8 @@ export default interface Resources {
         "usePassword": "Sign in with your password instead"
       },
       "verify": {
+        "checkInbox": "Check your inbox for a verification link. If it doesn’t arrive, check your spam folder or sign in again to request a new link.",
+        "confirm": "Confirm email address",
         "continue": "Continue",
         "failed": "This verification link is invalid or expired.",
         "resend": "Resend verification email",

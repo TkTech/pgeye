@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from allauth.account.models import EmailAddress
 from asgiref.sync import sync_to_async
 
 if TYPE_CHECKING:
@@ -36,6 +37,7 @@ async def _client_for_role(role: str, target: Target) -> AsyncClient:
     user = await sync_to_async(User.objects.create_user)(
         email=f"{role}-{uuid4().hex[:6]}@example.com", password="rolepass99"
     )
+    await EmailAddress.objects.acreate(user=user, email=user.email, primary=True, verified=True)
     await sync_to_async(Membership.objects.create)(
         user=user, organization=target.organization, role=role
     )

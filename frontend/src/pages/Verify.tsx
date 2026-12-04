@@ -1,42 +1,33 @@
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { AuthCard } from '@/components/layout/AuthCard';
 import { verifyEmail, resendVerification } from '@/lib/allauth';
 import { useAuth } from '@/contexts/AuthContext';
-import { Spinner } from '@/components/common/Spinner';
 import { ApiError } from '@/lib/fetcher';
 
-type Status = 'verifying' | 'success' | 'failed';
+type Status = 'ready' | 'verifying' | 'success' | 'failed';
 
 export default function VerifyPage() {
   const { t } = useTranslation();
   const [params] = useSearchParams();
   const key = params.get('key') ?? params.get('token') ?? '';
-  const { refetch, user } = useAuth();
-  const [status, setStatus] = useState<Status>(key ? 'verifying' : 'failed');
+  const { loading, refetch, user } = useAuth();
+  const [status, setStatus] = useState<Status>('ready');
   const [resent, setResent] = useState(false);
   const [resendPending, setResendPending] = useState(false);
 
-  const refreshSession = useEffectEvent(refetch);
-  useEffect(() => {
-    if (!key) return;
-    let mounted = true;
-    (async () => {
-      try {
-        await verifyEmail(key);
-        if (!mounted) return;
-        setStatus('success');
-        void refreshSession();
-      } catch {
-        if (mounted) setStatus('failed');
-      }
-    })();
-    return () => {
-      mounted = false;
-    };
-  }, [key]);
+  const onVerify = async () => {
+    setStatus('verifying');
+    try {
+      await verifyEmail(key);
+      setStatus('success');
+      void refetch();
+    } catch {
+      setStatus('failed');
+    }
+  };
 
   const onResend = async () => {
     if (!user) return;
@@ -54,17 +45,22 @@ export default function VerifyPage() {
   return (
     <AuthCard>
       <h1 className="pg-title mb-3">{t('auth.verify.title')}</h1>
-      {status === 'verifying' ? (
-        <div className="d-flex align-items-center gap-2">
-          <Spinner ariaLabel={t('common.loading')} />
-          <span>{t('auth.verify.verifying')}</span>
-        </div>
-      ) : null}
+      {!key ? (
+        <>
+          <p>{t('auth.verify.checkInbox')}</p>
+          <Link to="/login" className="btn btn-primary">{t('auth.signup.signIn')}</Link>
+        </>
+      ) : (status === 'ready' || status === 'verifying') && (
+        <button type="button" className="btn btn-primary" onClick={onVerify}
+          disabled={loading || status === 'verifying'}>
+          {status === 'verifying' ? t('auth.verify.verifying') : t('auth.verify.confirm')}
+        </button>
+      )}
       {status === 'success' ? (
         <>
           <div className="alert alert-success py-2 mb-3">{t('auth.verify.success')}</div>
-          <Link to="/" className="btn btn-primary">
-            {t('auth.verify.continue')}
+          <Link to={user ? '/' : '/login'} className="btn btn-primary">
+            {user ? t('auth.verify.continue') : t('auth.signup.signIn')}
           </Link>
         </>
       ) : null}

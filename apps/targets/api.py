@@ -10,7 +10,7 @@ from ninja import Router, Schema, Status
 from ninja.errors import HttpError
 
 from apps.accounts.middleware import SessionRequest, require_user
-from apps.accounts.models import Organization
+from apps.accounts.models import Organization, User
 from apps.accounts.permissions import Permission, check_monitoring_permission, check_permission
 from apps.api.schemas import OkOut
 from apps.audit.logger import audit
@@ -40,6 +40,12 @@ class TargetWithTokenOut(TargetOut):
 
 class TargetCreateIn(Schema):
     name: str
+
+
+def _require_verified_email(user: User) -> None:
+    """Check current email ownership before issuing an ingest credential."""
+    if not user.has_verified_email():
+        raise HttpError(403, "Verify your email before issuing an ingest token.")
 
 
 async def _enqueue_quantity_sync(org: Organization) -> None:
@@ -105,6 +111,7 @@ async def create_target(
     def _create() -> Target:
         """Reserve the target and token under the organization lock."""
         with transaction.atomic():
+            _require_verified_email(user)
             limits = Organization.objects.select_for_update().get(pk=org.pk).limits
             if not limits.ingest_enabled:
                 raise HttpError(403, "Subscribe to resume hosted monitoring.")
@@ -153,6 +160,7 @@ async def rotate_token(request: SessionRequest, target_id: UUID) -> TargetWithTo
     @transaction.atomic
     def _save() -> Target:
         """Replace the token digest under the target lock."""
+        _require_verified_email(user)
         target = Target.objects.select_for_update().filter(id=target_id, organization=org).first()
         if target is None:
             raise HttpError(404, "Target not found.")
