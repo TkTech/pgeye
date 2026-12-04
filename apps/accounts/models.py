@@ -69,7 +69,9 @@ class User(AbstractBaseUser, PermissionsMixin):
         """Check the verification record for the user's current login address."""
         from allauth.account.models import EmailAddress
 
-        return EmailAddress.objects.filter(user=self, email=self.email, verified=True).exists()
+        return EmailAddress.objects.filter(
+            user=self, email__iexact=self.email, primary=True, verified=True
+        ).exists()
 
 
 class Organization(models.Model):

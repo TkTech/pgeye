@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Trans, useTranslation } from 'react-i18next';
 
 import { AuthCard } from '@/components/layout/AuthCard';
@@ -11,7 +11,8 @@ import { errText } from '@/lib/errors';
 
 export default function SignupPage() {
   const { t } = useTranslation();
-  const { refetch, marketingEnabled } = useAuth();
+  const { marketingEnabled } = useAuth();
+  const navigate = useNavigate();
   const [form, setForm] = useState({
     email: '',
     password: '',
@@ -35,7 +36,7 @@ export default function SignupPage() {
         full_name: form.full_name,
         organization_name: form.organization_name || 'My Organization',
       });
-      await refetch();
+      navigate('/verify-email', { replace: true });
     } catch (err) {
       setError(errText(err, t('auth.signup.failed')));
     } finally {

@@ -40,11 +40,8 @@ async def test_signup_creates_user_org_membership(
         content_type="application/json",
         headers=h,
     )
-    assert r.status_code == 200, r.content
-    body = r.json()
-    assert body["status"] == 200
-    assert body["meta"]["is_authenticated"] is True
-    assert body["data"]["user"]["email"] == "new@x.com"
+    assert r.status_code == 401, r.content
+    assert r.json()["meta"]["is_authenticated"] is False
 
     from apps.accounts.models import Membership, User
 
@@ -58,11 +55,9 @@ async def test_signup_creates_user_org_membership(
     boot = await client.get("/api/auth/bootstrap")
     assert boot.status_code == 200
     data = boot.json()
-    assert data["user"]["email"] == "new@x.com"
-    assert data["active_organization"] == "newco"
-    assert [o["slug"] for o in data["organizations"]] == ["newco"]
-    assert data["organizations"][0]["role"] == "owner"
-    assert data["organizations"][0]["plan"] == "trial"
+    assert data["user"] is None
+    assert data["active_organization"] is None
+    assert data["organizations"] == []
 
 
 async def test_signup_without_org_name_gets_default_org(
@@ -75,7 +70,7 @@ async def test_signup_without_org_name_gets_default_org(
         content_type="application/json",
         headers=h,
     )
-    assert r.status_code == 200, r.content
+    assert r.status_code == 401, r.content
 
     from apps.accounts.models import Membership
 
