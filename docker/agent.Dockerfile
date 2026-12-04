@@ -1,5 +1,7 @@
 FROM alpine:3.20
 
+COPY LICENSE.md /usr/share/licenses/pgeye/LICENSE.md
+
 COPY dist/agents/linux-x86_64/pgeye-agent /usr/local/bin/pgeye-agent
 RUN chmod +x /usr/local/bin/pgeye-agent
 

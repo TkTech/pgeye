@@ -23,7 +23,13 @@ RUN uv sync --locked --no-dev --no-install-project
 
 ENV PATH="/app/.venv/bin:$PATH"
 
-COPY . .
+COPY LICENSE.md manage.py ./
+COPY apps/ apps/
+COPY config/*.py config/
+COPY config/root/ config/root/
+COPY config/templates/ config/templates/
+COPY config/static/shared/ config/static/shared/
+COPY config/static/vendor/ config/static/vendor/
 COPY --from=frontend /src/config/static/spa /app/config/static/spa
 
 RUN test ! -e tests && uv sync --locked --no-dev
