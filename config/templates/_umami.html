@@ -1,0 +1,1 @@
+{% load static %}{% if umami_site_id %}<script defer src="{% static 'vendor/umami/script.js' %}" data-host-url="https://gateway.umami.is" data-website-id="{{ umami_site_id }}"{% if manual_tracking %} data-auto-track="false"{% endif %}></script>{% endif %}

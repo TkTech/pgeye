@@ -1,0 +1,72 @@
+name: Publish release
+on:
+  release:
+    types: [published]
+
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Promote release images
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      app: ${{ steps.verify.outputs.app }}
+      agent: ${{ steps.verify.outputs.agent }}
+    steps:
+      - name: Verify release assets
+        id: verify
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download --pattern images.json --pattern SHA256SUMS --pattern 'pgeye-agent-linux-*' -- "$GITHUB_REF_NAME"
+          sha256sum pgeye-agent-linux-aarch64 pgeye-agent-linux-x86_64 images.json | diff SHA256SUMS -
+          jq -e --arg sha "$GITHUB_SHA" '
+            .commit == $sha and
+            (.images | keys == ["pgeye", "pgeye-agent"]) and
+            (.images | all(.[]; test("^sha256:[a-f0-9]{64}$")))
+          ' images.json > /dev/null
+          jq -r '"app=\(.images.pgeye)\nagent=\(.images["pgeye-agent"])"' images.json >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Tag the verified images
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          for name in pgeye pgeye-agent; do
+            image="ghcr.io/${GITHUB_REPOSITORY,,}${name#pgeye}"
+            digest=$(jq -er --arg name "$name" '.images[$name]' images.json)
+            tags=(--tag "$image:$GITHUB_SHA")
+            if [[ "$PRERELEASE" == false ]]; then tags+=(--tag "$image:latest"); fi
+            docker buildx imagetools create --prefer-index=false "${tags[@]}" "$image@$digest"
+          done
+
+  dispatch:
+    name: Notify deployment repository
+    needs: promote
+    if: vars.DEPLOY_REPOSITORY != ''
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Dispatch verified release
+        env:
+          GH_TOKEN: ${{ secrets.DEPLOY_DISPATCH_TOKEN }}
+          DEPLOY_REPOSITORY: ${{ vars.DEPLOY_REPOSITORY }}
+          APP_DIGEST: ${{ needs.promote.outputs.app }}
+          AGENT_DIGEST: ${{ needs.promote.outputs.agent }}
+          VERIFY_ONLY: ${{ github.event.release.prerelease }}
+        run: |
+          gh workflow run deploy.yml --repo "$DEPLOY_REPOSITORY" --ref main \
+            -f source_sha="$GITHUB_SHA" -f app_digest="$APP_DIGEST" \
+            -f agent_digest="$AGENT_DIGEST" -f verify_only="$VERIFY_ONLY"

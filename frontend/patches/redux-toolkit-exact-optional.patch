@@ -1,0 +1,58 @@
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -794,7 +794,7 @@
+     name?: string;
+     message?: string;
+     stack?: string;
+-    code?: string;
++    code?: string | undefined;
+ }
+ declare class RejectWithValue<Payload, RejectedMeta> {
+     readonly payload: Payload;
+@@ -817,7 +817,7 @@
+ declare const miniSerializeError: (value: any) => SerializedError;
+ type AsyncThunkConfig = {
+     state?: unknown;
+-    dispatch?: ThunkDispatch<unknown, unknown, UnknownAction>;
++    dispatch?: ThunkDispatch<unknown, unknown, UnknownAction> | undefined;
+     extra?: unknown;
+     rejectValue?: unknown;
+     serializedErrorType?: unknown;
+@@ -1713,7 +1713,7 @@
+  * Providing these as part of the config would cause circular types, so we disallow passing them
+  */
+ type PreventCircular<ThunkApiConfig> = {
+-    [K in keyof ThunkApiConfig]: K extends 'state' | 'dispatch' ? never : ThunkApiConfig[K];
++    [K in keyof ThunkApiConfig]: K extends 'state' | 'dispatch' ? undefined : ThunkApiConfig[K];
+ };
+ interface AsyncThunkCreator<State, CurriedThunkApiConfig extends PreventCircular<AsyncThunkConfig> = PreventCircular<AsyncThunkConfig>> {
+     <Returned, ThunkArg = void>(payloadCreator: AsyncThunkPayloadCreator<Returned, ThunkArg, CurriedThunkApiConfig>, config?: AsyncThunkSliceReducerConfig<State, ThunkArg, Returned, CurriedThunkApiConfig>): AsyncThunkSliceReducerDefinition<State, ThunkArg, Returned, CurriedThunkApiConfig>;
+--- a/dist/index.d.mts
++++ b/dist/index.d.mts
+@@ -794,7 +794,7 @@
+     name?: string;
+     message?: string;
+     stack?: string;
+-    code?: string;
++    code?: string | undefined;
+ }
+ declare class RejectWithValue<Payload, RejectedMeta> {
+     readonly payload: Payload;
+@@ -817,7 +817,7 @@
+ declare const miniSerializeError: (value: any) => SerializedError;
+ type AsyncThunkConfig = {
+     state?: unknown;
+-    dispatch?: ThunkDispatch<unknown, unknown, UnknownAction>;
++    dispatch?: ThunkDispatch<unknown, unknown, UnknownAction> | undefined;
+     extra?: unknown;
+     rejectValue?: unknown;
+     serializedErrorType?: unknown;
+@@ -1713,7 +1713,7 @@
+  * Providing these as part of the config would cause circular types, so we disallow passing them
+  */
+ type PreventCircular<ThunkApiConfig> = {
+-    [K in keyof ThunkApiConfig]: K extends 'state' | 'dispatch' ? never : ThunkApiConfig[K];
++    [K in keyof ThunkApiConfig]: K extends 'state' | 'dispatch' ? undefined : ThunkApiConfig[K];
+ };
+ interface AsyncThunkCreator<State, CurriedThunkApiConfig extends PreventCircular<AsyncThunkConfig> = PreventCircular<AsyncThunkConfig>> {
+     <Returned, ThunkArg = void>(payloadCreator: AsyncThunkPayloadCreator<Returned, ThunkArg, CurriedThunkApiConfig>, config?: AsyncThunkSliceReducerConfig<State, ThunkArg, Returned, CurriedThunkApiConfig>): AsyncThunkSliceReducerDefinition<State, ThunkArg, Returned, CurriedThunkApiConfig>;

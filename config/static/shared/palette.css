@@ -1,0 +1,70 @@
+:root {
+  --pg-action-bg:     #2563eb;
+  --pg-primary:       var(--pg-action-bg);
+  --pg-primary-dark:  #1d4ed8;
+  --pg-accent:        #7c3aed;
+
+  --pg-sql-keyword: #1d4ed8;
+  --pg-sql-type: #7c3aed;
+  --pg-sql-string: #15803d;
+  --pg-sql-number: #b45309;
+  --pg-sql-operator: #0f766e;
+  --pg-sql-punctuation: #64748b;
+  --pg-sql-comment: #94a3b8;
+
+  --pg-success:       #10b981;
+  --pg-warning:       #f59e0b;
+  --pg-danger:        #ef4444;
+  --pg-info:          #06b6d4;
+
+  --pg-bg:            #ffffff;
+  --pg-bg-alt:        #f7f9fc;
+  --pg-text:          #0f172a;
+  --pg-text-dim:      #64748b;
+  --pg-border:        #e2e8f0;
+  --pg-code-bg:       #f1f5f9;
+  --pg-header-texture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='%23788ba2' fill-opacity='.38'%3E%3Ccircle cx='3' cy='3' r='.8'/%3E%3Ccircle cx='9' cy='9' r='.8'/%3E%3C/svg%3E");
+}
+
+/* Dark mode is set two ways:
+ *  - SPA: explicit `data-bs-theme="dark"` on <html> (Bootstrap convention).
+ *  - Marketing: OS preference via prefers-color-scheme.
+ * The explicit attribute always wins so a SPA user who's chosen light keeps
+ * light even on a dark-mode OS. */
+[data-bs-theme="dark"] {
+  --pg-sql-keyword: #93c5fd;
+  --pg-sql-type: #c4b5fd;
+  --pg-sql-string: #86efac;
+  --pg-sql-number: #fcd34d;
+  --pg-sql-operator: #5eead4;
+  --pg-sql-punctuation: #94a3b8;
+  --pg-sql-comment: #64748b;
+  --pg-bg:            #0b1220;
+  --pg-bg-alt:        #111827;
+  --pg-text:          #e6edf3;
+  --pg-text-dim:      #94a3b8;
+  --pg-border:        #1e293b;
+  --pg-code-bg:       #1c2128;
+  --pg-primary:       #4493f8;
+  --pg-primary-dark:  #1f6feb;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-bs-theme="light"]) {
+    --pg-sql-keyword: #93c5fd;
+    --pg-sql-type: #c4b5fd;
+    --pg-sql-string: #86efac;
+    --pg-sql-number: #fcd34d;
+    --pg-sql-operator: #5eead4;
+    --pg-sql-punctuation: #94a3b8;
+    --pg-sql-comment: #64748b;
+    --pg-bg:            #0b1220;
+    --pg-bg-alt:        #111827;
+    --pg-text:          #e6edf3;
+    --pg-text-dim:      #94a3b8;
+    --pg-border:        #1e293b;
+    --pg-code-bg:       #1c2128;
+    --pg-primary:       #4493f8;
+    --pg-primary-dark:  #1f6feb;
+  }
+}

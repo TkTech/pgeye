@@ -1,0 +1,52 @@
+{% load static %}<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{% block title %}pgeye - Postgres monitoring that finds what's slow{% endblock %}</title>
+    <meta name="description" content="{% block meta_description %}Know what your Postgres is doing. Real-time visibility into queries, activity, locks and storage - so you find the problem before your users do.{% endblock %}" />
+    <link rel="canonical" href="{% block canonical %}{{ request.scheme }}://{{ request.get_host }}{{ request.path }}{% endblock %}" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="{% block og_title %}pgeye - Postgres monitoring that finds what's slow{% endblock %}" />
+    <meta property="og:description" content="{% block og_description %}Know what your Postgres is doing. Real-time visibility into queries, activity, locks and storage - so you find the problem before your users do.{% endblock %}" />
+    <meta property="og:url" content="{% block og_url %}{{ request.scheme }}://{{ request.get_host }}{{ request.path }}{% endblock %}" />
+    <meta property="og:image" content="{% static 'marketing/images/og-card.png' %}" />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="{% block twitter_title %}pgeye - Postgres monitoring that finds what's slow{% endblock %}" />
+    <meta name="twitter:description" content="{% block twitter_description %}Know what your Postgres is doing. Real-time visibility into queries, activity, locks and storage - so you find the problem before your users do.{% endblock %}" />
+    <meta name="twitter:image" content="{% static 'marketing/images/og-card.png' %}" />
+
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+
+    <link rel="stylesheet" href="{% static 'shared/palette.css' %}" />
+    <link rel="stylesheet" href="{% static 'shared/typography.css' %}" />
+    <link rel="stylesheet" href="{% static 'marketing/css/marketing.css' %}" />
+    {# CSP forbids inline scripts; deliberately not deferred so the theme is set before first paint. #}
+    <script src="{% static 'marketing/js/theme.js' %}"></script>
+    {% include "_umami.html" %}
+  </head>
+  <body>
+    {% include "marketing/_nav.html" %}
+    <main>
+      {% block content %}{% endblock %}
+    </main>
+    <footer class="footer">
+      <div class="container">
+        <div class="footer-brand">
+          pgeye &copy; 2026 <a href="https://pgeye.com">pgeye.com</a>
+        </div>
+        <nav class="footer-links">
+          <a href="/privacy/">Privacy</a>
+          <a href="/terms/">Terms</a>
+          <a href="/login">Sign in</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

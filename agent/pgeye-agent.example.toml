@@ -1,0 +1,64 @@
+# Add one [[server]] block per monitored PostgreSQL server.
+
+# pgeye ingest endpoint. For self-hosted dev:
+endpoint = "http://localhost:8000/api/ingest/v1/snapshots"
+# Plain HTTP outside loopback requires an explicit opt-in.
+# allow_insecure_http = true
+
+[[server]]
+# Stable label; used in logs and shipped to pgeye as the server's identity.
+# Must be unique within this config.
+name = "prod-us-east"
+
+# DSN for a role with pg_monitor and CONNECT on every database to monitor.
+# Each query runs in a read-only transaction with its own statement timeout.
+# Transaction poolers must support protocol-level prepared statements.
+# The dbname in the DSN is the initial cluster-wide connection point - the
+# agent overrides it per-database when scanning pg_stat_user_tables etc.
+#
+# TLS: the agent honors the DSN's `sslmode`, one of `disable`, `prefer`, or
+# `require` - tokio-postgres does not accept libpq's `verify-ca`/`verify-full`.
+# Default `prefer` tries TLS and falls back to plain, which suits both managed
+# Postgres and a local plaintext server. Use `sslmode=require` to refuse a
+# non-TLS connection. Certificates are always verified against the built-in
+# Mozilla roots (plus tls_ca_file below), so `require` already gives fully
+# verified TLS; there is no separate verify-full mode here.
+dsn = "postgres://pgeye_agent:secret@localhost:5432/postgres"
+
+# Ingest token issued when you created the target in pgeye. Shown once.
+token = "pgeye_a_REPLACE_ME"
+
+# Timeout in milliseconds for a collector query.
+# statement_timeout_ms = 40000
+
+# SQL-comment prefix on every query the agent issues. Lets a DBA filter the
+# agent's traffic in pg_stat_activity and pg_stat_statements. Default is
+# "/* pgeye */ " (the trailing space matters - the marker concatenates
+# directly with the SQL). Override if a different label is preferred.
+# query_marker = "/* pgeye */ "
+
+# Timeout for the pg_stat_statements scan. Zero disables this timeout.
+# statements_timeout_ms = 120000
+
+# Default: discover connectable non-template databases. An explicitly listed
+# database that disallows connections appears as unreachable.
+# Either pin to an explicit allow-list…
+# databases = ["app", "billing"]
+#
+# …or skip these databases during auto-discovered per-database scans.
+# An explicit databases list takes precedence. Cluster-wide statistics can
+# still include activity from excluded databases.
+# databases_exclude = ["rdsadmin"]
+
+# Add a PEM bundle to the built-in Mozilla trust roots.
+# tls_ca_file = "/etc/pgeye/aws-rds-global-bundle.pem"
+
+# Unsafe escape hatch: skip cert verification entirely. Use tls_ca_file
+# instead unless you know exactly what you're doing.
+# tls_accept_invalid_certs = false
+
+# Add as many servers as you like.
+# [[server]]
+# name = "prod-eu-west"
+# dsn = "postgres://pgeye_agent:secret@host2:5432/postgres"
+# token = "pgeye_a_REPLACE_ME"

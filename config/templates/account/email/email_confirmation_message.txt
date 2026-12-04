@@ -1,0 +1,8 @@
+{% extends "account/email/base_message.txt" %}
+{% load i18n %}
+
+{% block content %}{% autoescape off %}{% blocktrans %}Confirm this email address for your pgeye account by opening the link below.{% endblocktrans %}
+
+{{ activate_url }}
+
+{% blocktrans %}If you didn't create a pgeye account, you can ignore this email.{% endblocktrans %}{% endautoescape %}{% endblock content %}

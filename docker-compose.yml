@@ -1,0 +1,127 @@
+services:
+  redis:
+    image: docker.io/library/redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+    environment:
+      REDISCLI_AUTH: pgeye-dev
+    volumes:
+      - ./docker/ingest-redis.sh:/usr/local/bin/ingest-redis.sh:ro
+    command: ["sh", "/usr/local/bin/ingest-redis.sh"]
+
+  postgres:
+    image: timescale/timescaledb:latest-pg18
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=timescaledb,pg_stat_statements
+      - -c
+      - track_io_timing=on
+      - -c
+      - log_min_duration_statement=500
+    environment:
+      POSTGRES_USER: pgeye
+      POSTGRES_PASSWORD: pgeye
+      POSTGRES_DB: pgeye
+    volumes:
+      - pgeye-data:/var/lib/postgresql
+      # Postgres runs init scripts only when the data volume is empty.
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/01-pgeye.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pgeye -d pgeye"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    ports:
+      - "127.0.0.1:5433:5432"
+
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.26.1-p0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./docker/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+      - ./docker/pgbouncer-users.txt:/etc/pgbouncer/userlist.txt:ro
+    ports:
+      - "127.0.0.1:6432:6432"
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=pgeye_stats psql -XqAt -h 127.0.0.1 -p 6432 -U pgeye_stats -d pgbouncer -c 'SHOW VERSION'"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend.dev.Dockerfile
+    depends_on:
+      redis:
+        condition: service_started
+      pgbouncer:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://pgeye:pgeye@pgbouncer:6432/pgeye
+      PGEYE_DEBUG: "1"
+      PGEYE_INGEST_REDIS_URL: redis://:pgeye-dev@redis:6379/0
+      PGEYE_HTTPS: "0"
+      PGEYE_ALLOWED_HOSTS: "backend,127.0.0.1"
+      PGEYE_SIGNUP_MODE: open
+      PGEYE_MARKETING_ENABLED: ${PGEYE_MARKETING_ENABLED:-false}
+      PGEYE_UMAMI_SITE_ID: ${PGEYE_UMAMI_SITE_ID:-}
+    volumes:
+      - .:/app
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/healthz")
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/backend.dev.Dockerfile
+    # The backend runs migrations before the worker starts.
+    depends_on:
+      backend:
+        condition: service_healthy
+    command: ["python", "-m", "config.worker"]
+    environment:
+      DATABASE_URL: postgres://pgeye:pgeye@postgres:5432/pgeye
+      PGEYE_DEBUG: "1"
+    volumes:
+      - .:/app
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.dev.Dockerfile
+    depends_on:
+      backend:
+        condition: service_healthy
+    command: sh -c "pnpm ci && pnpm dev --host 0.0.0.0 --port 5173"
+    environment:
+      PGEYE_PROXY_TARGET: http://backend:8000
+      PGEYE_UMAMI_SITE_ID: ${PGEYE_UMAMI_SITE_ID:-}
+    volumes:
+      - .:/app
+      - /app/node_modules
+    ports:
+      - "5173:5173"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - require('net').connect(5173,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))
+      interval: 3s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+
+volumes:
+  pgeye-data:

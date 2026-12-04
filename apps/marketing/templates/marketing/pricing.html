@@ -1,0 +1,175 @@
+{% extends "marketing/base.html" %}
+
+{% block title %}Pricing - pgeye{% endblock %}
+{% block meta_description %}Simple per-server pricing for pgeye Postgres monitoring. {{ trial.duration_days }}-day free trial, no credit card. Free to self-host.{% endblock %}
+
+{% block content %}
+<section class="pricing-hero">
+  <div class="container">
+    <h1>Simple pricing.</h1>
+  </div>
+</section>
+
+<section class="pricing-cards">
+  <div class="container">
+    <div class="plan-grid">
+      {% for offer in offers %}
+      <div class="plan{% if offer.slug == 'team' %} plan-featured{% endif %}">
+        {% if offer.slug == "self_hosted" %}
+        <div class="plan-tag plan-tag-subtle">Self-Hosted</div>
+        <h2 class="plan-name">{{ offer.name }}</h2>
+        <p class="plan-tagline">pgeye on your own infrastructure.</p>
+        <div class="plan-price"><span class="price-amount">Free</span></div>
+        <p class="price-note">Functional Source License.</p>
+        <a href="https://github.com/TkTech/pgeye" class="btn btn-outline btn-lg plan-cta">View on GitHub</a>
+        <ul class="plan-features">
+          <li>All the features of the commercial product</li>
+          <li>Source available under the <a href="https://fsl.software/">FSL</a></li>
+          <li>Data stays on your infrastructure</li>
+          <li><a href="https://discord.gg/6J7PTRNjvU">Community support</a></li>
+        </ul>
+        {% else %}
+        <div class="plan-tag">Hosted</div>
+        <h2 class="plan-name">{{ offer.name }}</h2>
+        {% if offer.slug == "team" %}
+        <p class="plan-tagline">For teams running Postgres in production who don't want the hassle of self-hosting.</p>
+        {% else %}
+        <p class="plan-tagline">{% if offer.slug == "custom" %}For large schemas and high-volume servers.{% else %}Contact us about this plan for your servers.{% endif %}</p>
+        {% endif %}
+        {% if offer.monthly_price_usd != None %}
+        <div class="plan-price"><span class="price-amount">${{ offer.monthly_price_usd|floatformat:"-2" }}</span><span class="price-unit">USD / server / month</span></div>
+        {% elif offer.billing == "complimentary" %}
+        <div class="plan-price"><span class="price-amount">Free</span></div>
+        {% else %}
+        <div class="plan-price"><span class="price-amount">Contact us</span></div>
+        {% endif %}
+        {% if offer.slug == "team" %}
+        <p class="price-note">{{ trial.duration_days }}-day free trial, no credit card. Billed monthly.</p>
+        <a href="{% if signup_open %}/signup{% else %}#{% endif %}" class="btn btn-primary btn-lg plan-cta {% if not signup_open %}btn-disabled{% endif %}">
+          {% if signup_open %}Start free trial{% else %}Closed beta{% endif %}
+        </a>
+        {% else %}
+        {% if offer.monthly_price_usd == None and offer.billing == "manual" %}<p class="price-note">Priced per contract.</p>{% endif %}
+        <a href="mailto:sales@pgeye.com" class="btn btn-outline btn-lg plan-cta">Email sales</a>
+        {% endif %}
+        <ul class="plan-features">
+          <li>{{ offer.history_days }} days of history</li>
+          <li>{% if offer.max_tables == None %}Unlimited tables{% else %}Up to {{ offer.max_tables|floatformat:"0g" }} tables per server{% endif %}</li>
+          <li>{% if offer.daily_wire_bytes == None %}Unlimited data per day{% else %}{{ offer.daily_wire_bytes|filesizeformat }} of data per server per day{% endif %}</li>
+          <li>{% if offer.max_users == None %}Unlimited users{% else %}{{ offer.max_users }} user{{ offer.max_users|pluralize }}{% endif %}</li>
+          {% if offer.notifications %}<li>Email, Slack, Discord and PagerDuty alerts</li>{% endif %}
+          <li>SAML SSO</li>
+          <li>Processed &amp; stored in Canada</li>
+          {% if offer.slug == "team" %}<li>Priority email support</li>{% endif %}
+        </ul>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+{% include "marketing/_flow_divider.html" %}
+
+<section class="pricing-faq" id="faq">
+  <div class="container">
+    <h2 class="section-title">Frequently asked</h2>
+    <ul class="tiles">
+      <li>
+        <h3>Which plans include single sign-on and enforced MFA?</h3>
+        <p>All of them! Security should never be an add-on.</p>
+      </li>
+      <li>
+        <h3>What data leaves our network?</h3>
+        <p>
+          Telemetry counters and normalized query shapes. The agent strips
+          literals and parameters before anything is sent, makes only
+          outbound calls, and pgeye never connects to your database.
+        </p>
+      </li>
+
+      <li>
+        <h3>What counts as a server?</h3>
+        <p>
+          One Postgres instance - one running process the agent connects
+          to. A primary and its replica are two separate servers, even
+          though they share the same data.
+        </p>
+      </li>
+
+      <li>
+        <h3>Which Postgres versions are supported?</h3>
+        <p>
+          PostgreSQL 14 through 18. The full test suite - server and
+          agent - runs against all five majors on every change,
+          TimescaleDB included.
+        </p>
+      </li>
+
+      <li>
+        <h3>Does it work with RDS and other managed Postgres?</h3>
+        <p>
+          Yes. The agent connects with an ordinary connection string and
+          reads only SQL-visible statistics - nothing installs on the
+          database host, so there is nothing for a managed provider to
+          block. It needs the pg_stat_statements extension, which every
+          major provider offers.
+        </p>
+      </li>
+
+      <li>
+        <h3>What does the trial include?</h3>
+        <p>
+          The full Team plan for {{ trial.duration_days }} days{% if trial.max_targets != None %}, on up to {{ trial.max_targets }} server{{ trial.max_targets|pluralize }}{% endif %}. No credit card
+          required.
+        </p>
+      </li>
+
+      <li>
+        <h3>What happens if I don't pay?</h3>
+        <p>
+          When a trial ends or a subscription lapses, monitoring stops and you lose access to collected data.
+          Subscribe to regain access to data still within the retention window.
+        </p>
+      </li>
+
+      <li>
+        <h3>How is the daily data allowance measured?</h3>
+        <p>
+          The size of telemetry the agent ships, summed per server over a
+          24-hour rolling window. It's a soft cap: we'll email you well
+          before anything throttles, and the agent has knobs to bring
+          volume down.
+        </p>
+      </li>
+
+      <li>
+        <h3>Can I cancel anytime?</h3>
+        <p>
+          Yes. Your subscription runs to the end of the current month,
+          then stops. No early-termination fees, nothing to phone in.
+        </p>
+      </li>
+
+      <li>
+        <h3>Can I self-host pgeye?</h3>
+        <p>
+          Yes. The source is on
+          <a href="https://github.com/TkTech/pgeye">GitHub</a> under the
+          <a href="https://fsl.software/">Functional Source License</a>.
+        </p>
+      </li>
+
+      <li>
+        <h3>Is there a plan for open-source and non-profit projects?</h3>
+        <p>
+          Email
+          <a href="mailto:sales@pgeye.com?subject=Open-source%20or%20non-profit%20plan">sales@pgeye.com</a>
+          and we'll try to get you set up.
+        </p>
+      </li>
+    </ul>
+  </div>
+</section>
+
+{% endblock %}

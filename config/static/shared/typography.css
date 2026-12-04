@@ -1,0 +1,25 @@
+@font-face {
+  font-family: "Source Sans 3";
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: swap;
+  src: url("/static/shared/fonts/source-sans-3-variable.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono Variable";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("/static/shared/fonts/jetbrains-mono-variable.woff2") format("woff2");
+}
+
+:root {
+  --pg-font-sans: "Source Sans 3", system-ui, sans-serif;
+  --pg-font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+.pg-wordmark {
+  font-size: 1.625rem;
+  font-weight: 700;
+  letter-spacing: -.055em;
+}

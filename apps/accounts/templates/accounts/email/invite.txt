@@ -1,0 +1,12 @@
+Hi,
+
+{{ inviter_name }} invited you to join the "{{ org_name }}" organization on pgeye as {{ role }}.
+
+Accept the invitation here (link expires in 7 days):
+
+{{ link }}
+
+If you weren't expecting this email, you can safely ignore it — no account
+will be created until you accept.
+
+— pgeye

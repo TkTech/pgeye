@@ -1,0 +1,504 @@
+name: CI
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "3.12.16"
+  RUST_VERSION: "1.100.1"
+  UV_VERSION: "0.7.10"
+
+jobs:
+  python-lint:
+    if: github.event_name != 'push'
+    name: Python · lint and deployment checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        run: pip install "uv==${UV_VERSION}"
+
+      - name: Install Python deps
+        run: uv sync --locked
+
+      - name: ruff check
+        run: uv run ruff check .
+
+      - name: ruff format --check
+        run: uv run ruff format --check .
+
+      - name: Check Python types
+        run: uv run --locked pyrefly check
+
+      - name: Django deployment checks
+        env:
+          DJANGO_SETTINGS_MODULE: config.settings
+          PGEYE_DEBUG: "0"
+          PGEYE_PUBLIC_URL: https://ci.example.invalid
+        run: |
+          PGEYE_SECRET_KEY="$(openssl rand -hex 48)" \
+          PGEYE_SECRETS_KEY="$(openssl rand -hex 32)" \
+            uv run --locked python manage.py check --deploy --fail-level ERROR
+
+  python:
+    name: Python · Py3.12 · PG${{ matrix.pg }}
+    needs: [python-lint, rust-lint]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: true
+      matrix: &postgres-matrix
+        # TimescaleDB 2.19.x is the last release line that supports PostgreSQL 14.
+        include:
+          - pg: "14"
+            pg_image: timescale/timescaledb:2.19.3-pg14@sha256:0f5553d37abbe0f20bfe0a04dab5d1238955b5cda2711aba403090f95b6e51ff
+          - pg: "15"
+            pg_image: timescale/timescaledb:2.28.2-pg15@sha256:b7aba9c1fcff0bf219b8aefdb4e8bfc1a673c37de761425d3fbf08d24860a854
+          - pg: "16"
+            pg_image: timescale/timescaledb:2.28.2-pg16@sha256:ba149561ad4ddff5940d6eb0a0df60aefd1355cee1a450928f271267038fc888
+          - pg: "17"
+            pg_image: timescale/timescaledb:2.28.2-pg17@sha256:909e2c7577c074517c8936b6d8799294b33f25fb5bad978a2199250665f1ce1a
+          - pg: "18"
+            pg_image: timescale/timescaledb:2.28.2-pg18@sha256:bb208a255ce7d44d8d6bed4e9e8059b532be4f56fd6d6d962e37d270bfadf1bd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Start Postgres ${{ matrix.pg }}
+        env:
+          PGPASSWORD: pgeye
+        run: |
+          docker run -d --name pgtest \
+            -e POSTGRES_USER=pgeye -e POSTGRES_PASSWORD=pgeye -e POSTGRES_DB=pgeye \
+            -p 5433:5432 \
+            ${{ matrix.pg_image }} \
+            postgres \
+              -c shared_preload_libraries=timescaledb,pg_stat_statements \
+              -c track_io_timing=on
+          # The local socket can accept connections before the published TCP port.
+          for i in $(seq 1 60); do
+            psql -h localhost -p 5433 -U pgeye -d pgeye -c "SELECT 1" >/dev/null 2>&1 && break
+            sleep 1
+          done
+          psql -h localhost -p 5433 -U pgeye -d pgeye -c "
+            CREATE EXTENSION IF NOT EXISTS timescaledb;
+            CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+          "
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        run: pip install "uv==${UV_VERSION}"
+
+      - name: Install protoc (pinned)
+        run: sudo ./agent/install-protoc.sh
+
+      - name: Install Python deps
+        run: uv sync --locked
+
+      - name: Generate protobuf bindings
+        run: make proto
+
+      - name: Committed protobuf bindings in sync
+        # The production image uses the committed bindings and omits protoc.
+        run: git diff --exit-code apps/ingest/proto/
+
+      - name: Migrations in sync with models
+        run: uv run python manage.py makemigrations --check --dry-run
+        env:
+          DATABASE_URL: postgres://pgeye:pgeye@localhost:5433/pgeye
+          # Static collection runs before deployment secrets exist.
+          PGEYE_DEBUG: "1"
+
+      - name: Run tests
+        run: uv run pytest -v --cov=apps --cov=config --cov-report=xml
+        env:
+          DATABASE_URL: postgres://pgeye:pgeye@localhost:5433/pgeye
+
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          version: v11.3.2
+          flags: python-pg${{ matrix.pg }}
+        continue-on-error: true
+
+  rust-lint:
+    if: github.event_name != 'push'
+    name: Rust agent · fmt + clippy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt, clippy
+
+      - name: Install protoc (pinned)
+        run: sudo ./agent/install-protoc.sh
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: agent
+
+      - name: cargo fmt
+        working-directory: agent
+        run: cargo fmt --check
+
+      - name: cargo clippy
+        working-directory: agent
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+  rust-test:
+    name: Rust agent · PG${{ matrix.pg }}
+    needs: [python-lint, rust-lint]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: true
+      matrix: *postgres-matrix
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Start Postgres ${{ matrix.pg }}
+        env:
+          PGPASSWORD: pgeye
+        run: |
+          docker run -d --name pgtest \
+            -e POSTGRES_USER=pgeye -e POSTGRES_PASSWORD=pgeye -e POSTGRES_DB=pgeye \
+            -p 5433:5432 \
+            ${{ matrix.pg_image }} \
+            postgres \
+              -c shared_preload_libraries=timescaledb,pg_stat_statements \
+              -c max_prepared_transactions=10 \
+              -c track_io_timing=on
+          # The local socket can accept connections before the published TCP port.
+          for i in $(seq 1 60); do
+            psql -h localhost -p 5433 -U pgeye -d pgeye -c "SELECT 1" >/dev/null 2>&1 && break
+            sleep 1
+          done
+          psql -h localhost -p 5433 -U pgeye -d pgeye -c "
+            CREATE EXTENSION IF NOT EXISTS timescaledb;
+            CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+          "
+          createdb -h localhost -p 5433 -U pgeye --template=template0 pgeye_plain
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Install protoc (pinned)
+        run: sudo ./agent/install-protoc.sh
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: agent
+          key: pg${{ matrix.pg }}
+
+      - name: cargo test
+        working-directory: agent
+        run: cargo test --locked --all-features
+        env:
+          PGEYE_TEST_DSN: postgres://pgeye:pgeye@localhost:5433/pgeye
+          PGEYE_TEST_PLAIN_DSN: postgres://pgeye:pgeye@localhost:5433/pgeye_plain
+
+  rust-musl-build:
+    if: github.event_name != 'push' || github.event.created
+    name: Rust agent · musl release (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: true
+      matrix:
+        target:
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: ${{ matrix.target }}
+
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cross@0.2.5
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: agent
+          key: musl-${{ matrix.target }}
+
+      - name: cross build --release
+        working-directory: agent
+        run: cross build --locked --release --target ${{ matrix.target }}
+
+      - name: Verify binary is static
+        working-directory: agent
+        run: |
+          file target/${{ matrix.target }}/release/pgeye-agent
+          # Static musl builds can report either “statically linked” or “static-pie linked”.
+          file target/${{ matrix.target }}/release/pgeye-agent \
+            | grep -qE "statically linked|static-pie linked"
+          ls -lh target/${{ matrix.target }}/release/pgeye-agent
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pgeye-agent-${{ matrix.target }}
+          path: agent/target/${{ matrix.target }}/release/pgeye-agent
+          retention-days: 7
+
+  frontend:
+    if: github.event_name != 'push'
+    name: Frontend
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: frontend/package.json
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.23.5"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Audit production dependencies
+        working-directory: frontend
+        run: pnpm audit --prod
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        run: pip install "uv==${UV_VERSION}"
+
+      - name: Check generated API client against the backend schema
+        env:
+          PGEYE_DEBUG: "1"
+        run: |
+          export PGEYE_OPENAPI_URL="$RUNNER_TEMP/pgeye-openapi.json"
+          uv run --locked --no-dev python manage.py shell --verbosity 0 > "$PGEYE_OPENAPI_URL" <<'PY'
+          from config.api import api
+          from ninja.responses import NinjaJSONEncoder
+
+          print(NinjaJSONEncoder().encode(api.get_openapi_schema()))
+          PY
+          pnpm --dir frontend gen:api
+          changes=$(git status --short --untracked-files=all -- frontend/src/lib/generated)
+          if [[ -n "$changes" ]]; then
+            echo "Run pnpm gen:api in frontend and commit the generated client changes."
+            echo "$changes"
+            exit 1
+          fi
+
+      - name: Lint
+        working-directory: frontend
+        run: pnpm lint
+
+      - name: Type-check + build
+        working-directory: frontend
+        run: pnpm build
+
+  screenshots:
+    if: github.event_name != 'push' || github.event.created
+    name: Homepage screenshots
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install "uv==${UV_VERSION}"
+      - run: make screenshots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: homepage-screenshots
+          path: apps/marketing/static/marketing/images/screenshot-*.png
+          if-no-files-found: error
+          retention-days: 7
+
+  images:
+    name: Docker images · build only
+    if: github.event_name != 'push'
+    needs: [rust-musl-build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with: &buildx-options
+          version: v0.39.1
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+
+      - name: Download agent musl binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pgeye-agent-*
+          path: artifacts/
+
+      - name: Stage agent binaries for Dockerfile
+        run: |
+          mkdir -p dist/agents/linux-x86_64 dist/agents/linux-aarch64
+          cp artifacts/pgeye-agent-x86_64-unknown-linux-musl/pgeye-agent  dist/agents/linux-x86_64/pgeye-agent
+          cp artifacts/pgeye-agent-aarch64-unknown-linux-musl/pgeye-agent dist/agents/linux-aarch64/pgeye-agent
+          chmod +x dist/agents/linux-x86_64/pgeye-agent dist/agents/linux-aarch64/pgeye-agent
+
+      - name: Build pgeye app image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          push: false
+          platforms: linux/amd64
+          cache-from: type=gha,scope=app
+          cache-to: type=gha,scope=app,mode=max
+
+      - name: Build pgeye-agent image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/agent.Dockerfile
+          push: false
+          platforms: linux/amd64
+          cache-from: type=gha,scope=agent
+          cache-to: type=gha,scope=agent,mode=max
+
+  release-images:
+    name: Publish release images
+    if: github.event_name == 'push' && github.event.created
+    needs: [rust-musl-build, screenshots]
+    runs-on: ubuntu-24.04
+    outputs:
+      app: ${{ steps.app.outputs.digest }}
+      agent: ${{ steps.agent.outputs.digest }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      REGISTRY: ghcr.io
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with: *buildx-options
+
+      - name: Set image names
+        run: |
+          echo "APP_IMAGE=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          echo "AGENT_IMAGE=${GITHUB_REPOSITORY,,}-agent" >> "$GITHUB_ENV"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download agent musl binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pgeye-agent-*
+          path: artifacts/
+
+      - name: Stage agent binaries for Dockerfile
+        run: |
+          mkdir -p dist/agents/linux-x86_64 dist/agents/linux-aarch64
+          cp artifacts/pgeye-agent-x86_64-unknown-linux-musl/pgeye-agent  dist/agents/linux-x86_64/pgeye-agent
+          cp artifacts/pgeye-agent-aarch64-unknown-linux-musl/pgeye-agent dist/agents/linux-aarch64/pgeye-agent
+          chmod +x dist/agents/linux-x86_64/pgeye-agent dist/agents/linux-aarch64/pgeye-agent
+          ls -lh dist/agents/linux-x86_64/pgeye-agent dist/agents/linux-aarch64/pgeye-agent
+
+      - name: Stage this release's homepage images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: homepage-screenshots
+          path: apps/marketing/static/marketing/images/
+
+      - name: Build & push pgeye app image
+        id: app
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          push: true
+          platforms: linux/amd64
+          tags: ${{ env.REGISTRY }}/${{ env.APP_IMAGE }}:candidate-${{ github.run_id }}
+          labels: |
+            service=pgeye
+          cache-from: type=gha,scope=app
+          cache-to: type=gha,scope=app,mode=max
+
+      - name: Build & push pgeye-agent image
+        id: agent
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/agent.Dockerfile
+          push: true
+          platforms: linux/amd64
+          tags: ${{ env.REGISTRY }}/${{ env.AGENT_IMAGE }}:candidate-${{ github.run_id }}
+          cache-from: type=gha,scope=agent
+          cache-to: type=gha,scope=agent,mode=max
+
+  draft:
+    name: Prepare draft release
+    needs: [release-images]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pgeye-agent-*
+          path: artifacts/
+      - name: Prepare release assets
+        env:
+          APP_DIGEST: ${{ needs.release-images.outputs.app }}
+          AGENT_DIGEST: ${{ needs.release-images.outputs.agent }}
+        run: |
+          mkdir release
+          cd release
+          for arch in x86_64 aarch64; do
+            cp "../artifacts/pgeye-agent-${arch}-unknown-linux-musl/pgeye-agent" "pgeye-agent-linux-${arch}"
+          done
+          jq -n --arg commit "$GITHUB_SHA" --arg app "$APP_DIGEST" \
+            --arg agent "$AGENT_DIGEST" \
+            '{commit: $commit, images: {pgeye: $app, "pgeye-agent": $agent}}' > images.json
+          sha256sum pgeye-agent-linux-* images.json > SHA256SUMS
+
+      - name: Attach assets to the draft
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
+            if [[ "$draft" != true ]]; then
+              echo "Release $GITHUB_REF_NAME is already published." >&2
+              exit 1
+            fi
+          else
+            flags=(--draft --verify-tag --generate-notes)
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+            gh release create "$GITHUB_REF_NAME" "${flags[@]}"
+          fi
+          gh release upload "$GITHUB_REF_NAME" --clobber pgeye-agent-linux-* images.json
+          gh release upload "$GITHUB_REF_NAME" --clobber SHA256SUMS

@@ -1,0 +1,10 @@
+{% extends "account/email/base_message.txt" %}
+{% load i18n %}
+
+{% block content %}{% autoescape off %}{% blocktrans %}Someone tried to sign in or reset a password for {{ email }}, but there's no pgeye account under this address.{% endblocktrans %}
+
+{% blocktrans %}If this was you, you may have signed up with a different address - or you can create an account below.{% endblocktrans %}
+
+{{ signup_url }}
+
+{% blocktrans %}If this wasn't you, no action is needed.{% endblocktrans %}{% endautoescape %}{% endblock content %}

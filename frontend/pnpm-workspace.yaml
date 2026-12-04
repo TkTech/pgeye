@@ -1,0 +1,10 @@
+packages:
+  - .
+
+allowBuilds:
+  '@parcel/watcher': true
+  '@swc/core': true
+  esbuild: true
+
+patchedDependencies:
+  '@reduxjs/toolkit@2.12.0': patches/redux-toolkit-exact-optional.patch

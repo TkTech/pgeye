@@ -1,0 +1,17 @@
+# pg_query's ARM64 C sources require arm_sve.h, provided by GCC 10 and later.
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+
+RUN dpkg --add-architecture arm64 \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential ca-certificates curl gcc-aarch64-linux-gnu libclang-dev musl-dev:arm64 qemu-user unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV CC_aarch64_unknown_linux_musl=aarch64-linux-musl-gcc \
+    AR_aarch64_unknown_linux_musl=aarch64-linux-gnu-ar \
+    BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_musl="-isystem /usr/include/aarch64-linux-musl" \
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-musl-gcc \
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER=qemu-aarch64
+
+COPY install-protoc.sh /tmp/install-protoc.sh
+RUN sh /tmp/install-protoc.sh

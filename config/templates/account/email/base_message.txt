@@ -1,0 +1,6 @@
+{% load i18n %}{% autoescape off %}Hi,
+
+{% block content %}{% endblock content %}
+
+- The pgeye team
+{% endautoescape %}

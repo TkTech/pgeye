@@ -1,0 +1,1018 @@
+// Increase protocol_version when a change breaks wire compatibility.
+syntax = "proto3";
+
+package pgeye.v1;
+
+
+message IngestEnvelope {
+  uint32 protocol_version = 1;
+  string agent_id = 2;                // New UUID for each agent process.
+  string agent_version = 3;           // e.g. "0.1.0".
+  uint64 sequence = 4;                // Monotonic per-agent. Lets the server
+                                      // detect gaps and reject duplicates.
+  int64  sent_at_unix_micros = 5;     // When the agent sealed this batch.
+
+  // One collection cycle reserves consecutive sequences before its first POST.
+  // The first sequence (sequence - scan_part_index) identifies the cycle
+  // within this target and agent process. Publish only after all parts arrive.
+  uint32 scan_part_count = 6;         // Required, including 1 for an unsplit cycle.
+  uint32 scan_part_index = 7;         // Zero-based.
+
+  // Self-reported environment. Sent on every batch but cheap (small fields).
+  ServerInfo server_info = 10;
+
+  // Telemetry payloads. Any may be empty in a given batch.
+  repeated StatementSample      statements      = 20;
+  repeated ActivitySample       activity        = 21;
+  repeated DatabaseSample       databases       = 22;
+  repeated TableSample          tables          = 23;
+  repeated DatabaseSizeSnapshot     database_sizes   = 24;
+  repeated RelationSizeSnapshot     relation_sizes   = 25;
+  repeated IndexSizeSnapshot        index_sizes      = 26;
+  repeated RelationSchemaSnapshot   relation_schemas = 27;
+  repeated IndexUsageSample         index_usage      = 28;
+  repeated VacuumProgressSample     vacuum_progress  = 29;
+  repeated BgwriterSample           bgwriter         = 30;
+  repeated ReplicationSample        replication      = 31;
+  repeated IoSample                 io_stats         = 32;
+  repeated LockSnapshot             locks            = 33;
+  repeated TableIoSample            table_io         = 34;
+  repeated ReplicationSlotSample    replication_slots = 35;
+  ArchiverSample                    archiver         = 36;
+  XminHorizonSample                 xmin_horizon     = 37;
+  SettingsSnapshot                  settings         = 38;
+  repeated ExtensionRow             extensions       = 39;
+  repeated StatementText            statement_dictionary = 40;
+
+  // TimescaleDB-specific telemetry. Only populated when the agent's
+  // capability probe detected the timescaledb extension on at least one
+  // monitored database. Always per-database in Postgres so multiple rows
+  // can carry the same (target, hypertable_name) tuple across DBs.
+  repeated HypertableSnapshot          hypertables             = 41;
+  repeated TimescaleJobStat            timescale_jobs          = 42;
+  repeated ContinuousAggregateSnapshot continuous_aggregates   = 43;
+
+  // Per-backend pg_stat_activity, one batch per sample point.
+  repeated BackendActivityBatch        backend_activity        = 44;
+
+  // pg_stat_replication_slots (PG14+). One row per logical slot per
+  // sample. Empty on PG<14 or when no logical slots exist.
+  repeated LogicalDecodingSample       logical_decoding        = 45;
+
+  // pg_publication + pg_publication_tables. One row per (database,
+  // publication). Tables in the publication are inlined as a repeated
+  // field on each row. Replaces the prior snapshot for that database.
+  repeated PublicationSnapshot         publications            = 46;
+
+  // Planner column statistics, one row per relation. Additive in protocol
+  // version 7 - an older server ignores the field, so no version bump.
+  repeated ColumnStatsSnapshot         column_stats            = 47;
+
+  // pg_stat_statements_info (extension 1.9+): the eviction counter. Absent
+  // on older extensions. Additive, no version bump.
+  StatementsInfoSample                 statements_info         = 48;
+
+  // pg_sequences, per monitored database. Cycled sequences are skipped at
+  // the agent - they never exhaust. Additive, no version bump.
+  repeated SequenceSample              sequences               = 49;
+  // A successful read yielding no rows (or no changed schema rows).
+  // Absence of the payload alone can also mean the collector did not run.
+  repeated EmptyRead empty_reads = 50;
+  DatabaseInventory database_inventory = 51;
+  ConnectionProbe connection_probe = 52;
+  repeated DiagnosticSnapshot diagnostics = 53;
+}
+
+message DiagnosticSnapshot {
+  string source = 1;
+  string database = 2;
+  int64 sampled_at_unix_micros = 3;
+  repeated string records = 4; // JSON records from fixed, column-allowlisted catalog queries.
+  bool truncated = 5;
+}
+
+message DatabaseInventory {
+  int64 sampled_at_unix_micros = 1;
+  repeated MonitoredDatabase databases = 2;
+}
+message MonitoredDatabase {
+  string name = 1;
+  uint32 oid = 2;
+  bool reachable = 3;
+  int64 xid_age = 4;
+  int64 multixact_age = 5;
+  repeated string failed_collectors = 6;
+  int32 connection_limit = 7;
+  optional bool timescale_installed = 8;
+}
+message ConnectionProbe {
+  int64 sampled_at_unix_micros = 1;
+  bool reachable = 2;
+}
+
+message EmptyRead {
+  string source = 1;
+  string database = 2;
+  int64 sampled_at_unix_micros = 3;
+}
+
+// One sequence's position against its ceiling. last_value is 0 when the
+// sequence was never used or the agent's role cannot read it.
+message SequenceSample {
+  int64  sampled_at_unix_micros = 1;
+  string database = 2;
+  string schema = 3;
+  string sequence = 4;
+  int64  last_value = 5;
+  int64  max_value = 6;
+  optional int64 start_value = 7;
+  optional int64 increment_by = 8;
+  optional int64 min_value = 9;
+  optional bool position_known = 10;
+  string owned_column_type = 11;
+  optional int64 scan_size = 12; // Eligible sequences before ranking and truncation.
+}
+
+// Cluster-wide pg_stat_statements bookkeeping. `dealloc` counts entries
+// evicted to make room - sustained growth means pg_stat_statements.max is
+// too small for the workload and per-query stats are quietly lossy.
+message StatementsInfoSample {
+  int64 source_epoch = 90;
+  int64  sampled_at_unix_micros = 1;
+  int64  stats_reset_unix_micros = 2;
+  uint64 dealloc = 3;
+}
+
+message IngestAck {
+  uint64 accepted_sequence = 1;       // Echo of envelope.sequence.
+  int64  server_time_unix_micros = 2;
+  // If non-zero, the server is asking the agent to back off this many
+  // milliseconds before its next send (rate limiting / load shedding).
+  uint32 retry_after_ms = 3;
+}
+
+
+// Static-ish facts about the Postgres the agent is connected to. The server
+// uses these to populate the "target overview" panel without needing direct
+// access. Re-sent every batch so the server always has fresh data after a
+// failover or version bump.
+message ServerInfo {
+  string  server_version = 1;             // SHOW server_version
+  uint32  server_version_num = 2;         // SHOW server_version_num
+  string  hostname_hint = 3;              // Optional, agent-provided label.
+  bool    pg_stat_statements_present = 4;
+  bool    track_io_timing = 5;
+  int32   log_min_duration_statement_ms = 6; // -1 if disabled, 0 if "log all".
+  string  primary_or_replica = 7;         // "primary" | "replica" | "unknown".
+  uint32  postgres_uptime_seconds = 8;
+  optional bool all_session_stats_visible = 9;
+  bool refreshes_catalogs = 10; // Dictionaries and unchanged catalog rows are refreshed weekly.
+}
+
+//
+// The agent sends cumulative counters. At ingest the server uses the first
+// sample for each target, fingerprint, database and user as its baseline.
+// It stores the interval and nonzero increments from later samples. A new
+// source epoch, a gap over 30 minutes, a drop in calls, or a changed
+// stats_reset starts a fresh baseline. Older agents omit the source epoch.
+
+message StatementText {
+  uint64 fingerprint = 1;
+  string normalized_text = 2;
+  // Tables this query references, parsed from the query at fingerprint time
+  // (libpg_query). Shipped once per unique fingerprint with the dictionary,
+  // never per cycle. `schema` is set only when the query qualified it;
+  // otherwise the server resolves the bare name against its relation catalog.
+  repeated QueryTable tables = 3;
+  bool scrubbed = 4; // Safe to replace text reported by an older normalizer.
+}
+
+message QueryTable {
+  string schema = 1;     // Empty unless the query wrote it qualified.
+  string relation = 2;
+  bool   is_write = 3;   // INSERT/UPDATE/DELETE/etc. target vs. a read.
+}
+
+message StatementSample {
+  reserved 3, 5, 8;  // Former reset, database and query_text_redacted tags.
+
+  int64  sampled_at_unix_micros = 1;
+  // Upstream pg_stat_statements_info.stats_reset - 0 if NULL or unavailable
+  // (older pg_stat_statements has no _info view). A change splits the series.
+  int64  stats_reset_unix_micros = 2;
+
+  uint64 fingerprint = 4;
+  string database = 6;
+  string username = 7;
+
+  // Cumulative pg_stat_statements counters as of sampled_at.
+  uint64 calls = 10;
+  double total_exec_time_ms = 11;
+  double total_plan_time_ms = 12;
+  double rows = 13;
+
+  uint64 shared_blks_hit = 20;
+  uint64 shared_blks_read = 21;
+  uint64 shared_blks_dirtied = 22;
+  uint64 shared_blks_written = 23;
+  double blk_read_time_ms = 24;
+  double blk_write_time_ms = 25;
+  uint64 wal_records = 26;
+  uint64 wal_fpi = 27;
+  uint64 wal_bytes = 28;
+  // Temp-file spill attributed to the statement (blocks of block_size).
+  uint64 temp_blks_read = 29;
+  uint64 temp_blks_written = 30;
+  // Earliest possible start of the counters; zero when their age is unknown.
+  int64 counters_since_unix_micros = 61;
+  sfixed64 source_epoch = 60;  // PostgreSQL instance lifetime and role; zero on older agents.
+}
+
+
+// Activity is sampled rather than diffed: the agent snapshots active backends
+// at a tight interval (e.g. 1s) and emits one sample per snapshot. The server
+// aggregates by state and wait event over its own time buckets.
+message ActivitySample {
+  int64  sampled_at_unix_micros = 1;
+
+  // Aggregate counts at this instant.
+  uint32 backends_active = 10;
+  uint32 backends_idle = 11;
+  uint32 backends_idle_in_transaction = 12;
+  uint32 backends_waiting = 13;
+
+  // Top wait-event bucket counts. Repeated so the server can render a
+  // stacked timeseries without re-grouping on its end.
+  repeated WaitEventBucket wait_events = 20;
+
+  // Slowest currently-running query at sample time. Useful as a "what's
+  // happening right now" indicator on the dashboard. May be unset.
+  LongQuery longest_running = 30;
+}
+
+message WaitEventBucket {
+  string wait_event_type = 1;           // e.g. "LWLock", "IO", "Client".
+  string wait_event = 2;                // e.g. "WALWriteLock".
+  uint32 count = 3;
+}
+
+message LongQuery {
+  reserved 8;  // Former query_text_redacted tag.
+
+  int64  query_start_unix_micros = 1;
+  int64  xact_start_unix_micros = 2;    // 0 if not in a transaction.
+  string state = 3;
+  string database = 4;
+  string username = 5;
+  string application_name = 6;
+  uint64 fingerprint = 7;
+  string wait_event_type = 9;
+  string wait_event = 10;
+}
+
+// Per-backend pg_stat_activity rows, one batch per sample point. Powers
+// lock-chain enrichment, idle-in-transaction watchlists, long-transaction
+// leaderboards, and per-app/per-type connection breakdowns.
+//
+// Privacy: the agent NEVER ships literal query text. It fingerprints the
+// query locally (libpg_query, same path as pg_stat_statements collection)
+// and ships only the uint64 fingerprint - the server joins it to the
+// normalized-text dictionary. application_name is truncated at the agent.
+message BackendActivityBatch {
+  int64 sampled_at_unix_micros = 1;
+  repeated BackendActivity backends = 2;
+}
+
+message BackendActivity {
+  int32  pid = 1;
+  string database = 2;
+  string username = 3;
+  string application_name = 4;        // truncated to 100 chars by the agent.
+  string client_addr = 5;             // text; empty for local/unix-socket.
+  string backend_type = 6;            // client backend | autovacuum worker | …
+  string state = 7;                   // active | idle | idle in transaction | …
+  string wait_event_type = 8;
+  string wait_event = 9;
+  uint64 fingerprint = 10;            // 0 when query_id absent / unparseable.
+
+  int64  backend_start_unix_micros = 20;
+  int64  xact_start_unix_micros = 21;  // 0 if not in a transaction.
+  int64  query_start_unix_micros = 22;
+  int64  state_change_unix_micros = 23;
+
+  // Transaction-id horizon for this backend. backend_xmin is what holds
+  // back vacuum; surfaced so the UI can name the culprit, not just the age.
+  uint64 backend_xid = 30;             // 0 if no assigned xid.
+  uint64 backend_xmin = 31;            // 0 if NULL.
+
+  // PIDs blocking this backend (pg_blocking_pids), only when it's waiting
+  // on a Lock - mirrors the LockEntry convention so the server can build
+  // chains from either source.
+  repeated int32 blocking_pids = 40;
+}
+
+//
+// `pg_stat_database` exposes a `stats_reset` timestamp; the agent ships it so
+// the server can split per-database series cleanly on a `pg_stat_reset()`
+// instead of having to detect the regression after the fact.
+message DatabaseSample {
+  int64 source_epoch = 90;
+  reserved 3;  // Former reset tag.
+
+  int64  sampled_at_unix_micros = 1;
+  // Upstream pg_stat_database.stats_reset - 0 if NULL (never reset).
+  int64  stats_reset_unix_micros = 2;
+
+  string database = 4;
+  uint32 numbackends = 10;              // Point-in-time snapshot, not a counter.
+  uint64 xact_commit = 11;
+  uint64 xact_rollback = 12;
+  uint64 blks_read = 13;
+  uint64 blks_hit = 14;
+  uint64 tup_returned = 15;
+  uint64 tup_fetched = 16;
+  uint64 tup_inserted = 17;
+  uint64 tup_updated = 18;
+  uint64 tup_deleted = 19;
+  uint64 conflicts = 20;
+  uint64 temp_files = 21;
+  uint64 temp_bytes = 22;
+  uint64 deadlocks = 23;
+  double blk_read_time_ms = 24;
+  double blk_write_time_ms = 25;
+  // Session counters (PG14+; zero on older servers). `sessions` counts every
+  // session ever created - the connection-churn signal a pooler removes.
+  uint64 sessions = 26;
+  uint64 sessions_abandoned = 27;
+  uint64 sessions_fatal = 28;
+  uint64 sessions_killed = 29;
+}
+
+//
+// Activity counters (seq_scan, n_tup_*) are cumulative as of sampled_at; the
+// server derives per-window rates. Bloat indicators (n_live_tup, n_dead_tup,
+// last_vacuum, …) are inherently point-in-time and travel as-is.
+
+message TableSample {
+  reserved 2, 3;  // Former window_end_unix_micros and reset tags.
+
+  int64  sampled_at_unix_micros = 1;
+
+  string database = 4;
+  string schema = 5;
+  string relation = 6;
+
+  // Topmost partition ancestor visible to the operator (declarative
+  // partition parent or TimescaleDB hypertable). Empty when the row is
+  // itself top-level. Lets the server filter parent rollups by a flat
+  // WHERE rather than walking pg_inherits at query time.
+  string parent_schema = 50;
+  string parent_relation = 51;
+
+  // Activity counters (cumulative).
+  uint64 seq_scan = 10;
+  uint64 seq_tup_read = 11;
+  uint64 idx_scan = 12;
+  uint64 idx_tup_fetch = 13;
+  uint64 n_tup_ins = 14;
+  uint64 n_tup_upd = 15;
+  uint64 n_tup_del = 16;
+  uint64 n_tup_hot_upd = 17;
+
+  // Point-in-time bloat indicators (not counters).
+  uint64 n_live_tup = 30;
+  uint64 n_dead_tup = 31;
+  int64  last_vacuum_unix_micros = 32;  // 0 if never.
+  int64  last_autovacuum_unix_micros = 33;
+  int64  last_analyze_unix_micros = 34;
+  int64  last_autoanalyze_unix_micros = 35;
+  uint64 vacuum_count = 36;
+  uint64 autovacuum_count = 37;
+  uint64 analyze_count = 38;
+  uint64 autoanalyze_count = 39;
+  optional uint32 frozen_xid_age = 41;
+  uint64 n_mod_since_analyze = 40;     // Rows modified since last ANALYZE.
+  sfixed64 source_epoch = 60;  // PostgreSQL instance lifetime and role; zero on older agents.
+}
+
+
+message DatabaseSizeSnapshot {
+  int64  sampled_at_unix_micros = 1;
+  string database = 2;
+  uint64 size_bytes = 3;              // pg_database_size(datname)
+}
+
+message RelationSizeSnapshot {
+  int64  sampled_at_unix_micros = 1;
+  string database = 2;
+  string schema = 3;
+  string relation = 4;
+
+  uint64 total_bytes = 10;            // pg_total_relation_size (heap+toast+indexes+fsm/vm)
+  uint64 heap_bytes = 11;             // pg_relation_size(oid, 'main')
+  uint64 toast_bytes = 12;            // pg_relation_size(reltoastrelid) (+toast indexes)
+  uint64 indexes_bytes = 13;          // pg_indexes_size (sum of all index sizes)
+
+  // Topmost partition ancestor (see TableSample.parent_*).
+  string parent_schema = 20;
+  string parent_relation = 21;
+}
+
+message IndexSizeSnapshot {
+  optional bool build_in_progress = 23;
+  int64  sampled_at_unix_micros = 1;
+  string database = 2;
+  string schema = 3;
+  string relation = 4;                // The table the index is on.
+  string index_name = 5;
+  uint64 size_bytes = 6;              // pg_relation_size(index oid)
+  bool   is_unique = 7;
+  bool   is_primary = 8;
+  bool   is_valid = 9;                // pg_index.indisvalid
+
+  // Topmost partition ancestor for the underlying table, plus the
+  // ancestor index that this child index attaches to (resolved via
+  // pg_inherits on pg_index). Empty when the row is itself top-level
+  // or when the index doesn't attach to a parent.
+  string parent_schema = 20;
+  string parent_relation = 21;
+  string parent_index_name = 22;
+}
+
+
+message TableColumn {
+  int32  ordinal = 1;
+  string name = 2;
+  string data_type = 3;            // format_type(atttypid, atttypmod)
+  bool   nullable = 4;
+  string default_expr = 5;         // pg_get_expr(adbin, adrelid); may be empty
+  string comment = 6;
+}
+
+message TableIndexDef {
+  string index_name = 1;
+  string definition = 2;           // pg_get_indexdef(oid)
+  bool   is_unique = 3;
+  bool   is_primary = 4;
+  bool   is_valid = 5;
+  string method = 6;               // btree, gin, hash, …
+  repeated string columns = 7;     // index keys in order
+  // One entry per key position (the first indnkeyatts of indkey), "" for an
+  // expression key; INCLUDE columns are not listed. Added in protocol 8.
+  repeated string key_columns = 8;
+  bool   is_exclusion = 9;         // pg_index.indisexclusion
+}
+
+message TablePartitionChild {
+  string schema = 1;
+  string relation = 2;
+  string bounds = 3;               // pg_get_expr(relpartbound, oid)
+}
+
+message RelationSchemaSnapshot {
+  int64  sampled_at_unix_micros = 1;
+  string database = 2;
+  string schema = 3;
+  string relation = 4;
+
+  string table_comment = 10;
+  bool   is_partitioned = 11;          // relkind = 'p'
+  string partition_strategy = 12;      // range | list | hash | "" if not partitioned
+  repeated string partition_key = 13;  // column names of the partition key
+  string partition_of_schema = 14;     // parent's schema if this is a child; else ""
+  string partition_of_relation = 15;   // parent's relation if this is a child; else ""
+  string partition_bounds = 16;        // pg_get_expr(relpartbound) if child
+
+  repeated TableColumn         columns    = 20;
+  repeated TableIndexDef       indexes    = 21;
+  repeated TablePartitionChild partitions = 22;
+  // Outbound foreign keys (this relation is the referencing side). Additive
+  // in protocol 7; older agents simply send none.
+  repeated ForeignKeyDef       foreign_keys = 23;
+
+  // Wraparound risk: age(c.relfrozenxid). 0 means new or unknown.
+  uint64 frozen_xid_age = 30;
+  // Per-table autovacuum overrides parsed from pg_class.reloptions.
+  // Absent means "no override; use the global GUC". An explicit 0 is a real
+  // value.
+  optional int64  autovacuum_vacuum_threshold = 31;
+  optional double autovacuum_vacuum_scale_factor = 32;
+  optional int64  autovacuum_analyze_threshold = 33;
+  optional double autovacuum_analyze_scale_factor = 34;
+  optional int64  autovacuum_freeze_max_age = 35;
+  optional int64 autovacuum_vacuum_max_threshold = 37; // PostgreSQL 18+, -1 disables the cap
+  bool   autovacuum_enabled = 36;       // false ⇔ reloptions autovacuum_enabled=off
+
+  // TimescaleDB integration: true when this relation appears in
+  // _timescaledb_catalog.hypertable (i.e. is the user-facing hypertable,
+  // not one of its internal chunks). When true, the frontend renders the
+  // dedicated hypertable layout for this table; the matching
+  // HypertableSnapshot row carries the actual size / compression data.
+  bool   is_hypertable = 40;
+}
+
+message ForeignKeyDef {
+  string name = 1;
+  repeated string columns = 2;   // Referencing columns, constraint order.
+  string ref_schema = 3;
+  string ref_relation = 4;
+  bool inherited = 5;
+}
+
+// ---------------------------------------------------------------------------
+// pg_stats - planner column statistics.
+//
+// SAFETY CONTRACT. pg_stats has fourteen columns; six of them
+// (most_common_vals, histogram_bounds, most_common_elems and the three
+// frequency arrays) hold verbatim values sampled out of the customer's
+// rows. Those are the reason this data is dangerous, and none of them
+// appear here. This message can only carry the four scalars below, so
+// there is no code path - and no configuration - that ships a real row
+// value off customer infrastructure.
+//
+// The agent enforces the same allowlist in its SELECT, and the optional
+// pgeye.get_column_stats() helper restates it a third time in its
+// RETURNS TABLE signature. Keep all three in agreement. Never widen this
+// message to `pg_stats.*`, and never read pg_statistic directly - its
+// stavaluesN columns are the raw values with no view filtering at all.
+// ---------------------------------------------------------------------------
+
+message ColumnStat {
+  string name = 1;
+  // pg_stats.inherited. False = this relation's own stats; true = stats
+  // aggregated across an inheritance/partition tree. A partitioned parent
+  // emits both, and the false row is usually empty.
+  bool   inherited = 2;
+
+  float  null_frac = 10;         // Fraction of entries that are NULL.
+  int32  avg_width = 11;         // Average stored width in bytes.
+  // Sign-encoded exactly as Postgres stores it: positive is an absolute
+  // count of distinct values, negative is the negated ratio of distinct
+  // values to row count (-1 = every row unique), and 0 means the column
+  // has never been analyzed. Decoding a negative needs a row count, which
+  // the server takes from TableSample.n_live_tup.
+  float  n_distinct = 12;
+  // Statistical correlation between physical row order and logical value
+  // order, in [-1, 1]. NULL for types with no ordering, and 0 is a valid
+  // value, so presence needs its own flag rather than a sentinel.
+  float  correlation = 13;
+  bool   has_correlation = 14;
+}
+
+message ColumnStatsSnapshot {
+  int64  sampled_at_unix_micros = 1;
+  string database = 2;
+  string schema = 3;
+  string relation = 4;
+
+  repeated ColumnStat columns = 10;
+
+  // False when the agent read pg_stats directly rather than through the
+  // helper. pg_stats filters rows by has_column_privilege, so without the
+  // helper a pg_monitor role sees only the tables it can already read and
+  // this relation's stats may be partial or entirely absent. The server
+  // surfaces this as coverage rather than letting a half-installed
+  // deployment look healthy.
+  bool   via_helper = 20;
+}
+
+
+message IndexUsageSample {
+  reserved 2, 3;  // Former window_end_unix_micros and reset tags.
+
+  int64  sampled_at_unix_micros = 1;
+
+  string database = 4;
+  string schema = 5;
+  string relation = 6;
+  string index_name = 7;
+
+  uint64 idx_scan = 10;
+  uint64 idx_tup_read = 11;
+  uint64 idx_tup_fetch = 12;
+
+  // pg_statio_user_indexes, joined on indexrelid. Cache-hit ratio =
+  // hit / (hit + read); a cold index is one whose blocks keep coming
+  // from disk. TableIoSample carries the same pair per *table*, summed
+  // across all its indexes - these are the per-index breakdown.
+  uint64 idx_blks_read = 13;
+  uint64 idx_blks_hit = 14;
+
+  // Topmost partition ancestor (see IndexSizeSnapshot.parent_*).
+  string parent_schema = 20;
+  string parent_relation = 21;
+  string parent_index_name = 22;
+  sfixed64 source_epoch = 60;  // PostgreSQL instance lifetime and role; zero on older agents.
+}
+
+// pg_statio_user_tables - cumulative per-table heap + index + TOAST block
+// reads vs. cache hits. Cache-hit ratio = hit / (hit + read) computed
+// server-side over a window.
+message TableIoSample {
+  reserved 2, 3;  // Former window_end_unix_micros and reset tags.
+
+  int64  sampled_at_unix_micros = 1;
+
+  string database = 4;
+  string schema = 5;
+  string relation = 6;
+
+  uint64 heap_blks_read = 10;
+  uint64 heap_blks_hit = 11;
+  uint64 idx_blks_read = 12;
+  uint64 idx_blks_hit = 13;
+  uint64 toast_blks_read = 14;
+  uint64 toast_blks_hit = 15;
+  uint64 tidx_blks_read = 16;
+  uint64 tidx_blks_hit = 17;
+
+  // Topmost partition ancestor (see TableSample.parent_*).
+  string parent_schema = 20;
+  string parent_relation = 21;
+  sfixed64 source_epoch = 60;  // PostgreSQL instance lifetime and role; zero on older agents.
+}
+
+
+message VacuumProgressSample {
+  int64 query_start_unix_micros = 24;
+  int64  sampled_at_unix_micros = 1;
+  int32  pid = 2;
+  string database = 3;
+  string schema = 4;
+  string relation = 5;
+  string phase = 6;                      // e.g. "scanning heap", "vacuuming indexes".
+  uint64 heap_blks_total = 7;
+  uint64 heap_blks_scanned = 8;
+  uint64 heap_blks_vacuumed = 9;
+  uint64 index_vacuum_count = 10;
+  uint64 max_dead_tuples = 11;
+  uint64 num_dead_tuples = 12;
+  // pg_stat_activity.backend_start for `pid` - with pid, the stable session
+  // identity the server stitches vacuum runs by. 0 = unknown.
+  int64  backend_start_unix_micros = 13;
+
+  // Topmost partition ancestor (see TableSample.parent_*).
+  string parent_schema = 20;
+  string parent_relation = 21;
+}
+
+// ---------------------------------------------------------------------------
+// pg_stat_bgwriter / pg_stat_checkpointer (PG17+ splits the columns).
+// Cluster-wide cumulative counters.
+// ---------------------------------------------------------------------------
+
+message BgwriterSample {
+  int64 source_epoch = 90;
+  reserved 3;  // Former reset tag.
+
+  int64  sampled_at_unix_micros = 1;
+  // Upstream stats_reset - 0 if NULL. On PG17 this is pg_stat_checkpointer's
+  // (the source of the checkpoints_* reset counter); pre-17 pg_stat_bgwriter's.
+  int64  stats_reset_unix_micros = 2;
+
+  uint64 checkpoints_timed = 10;
+  uint64 checkpoints_req = 11;
+  double checkpoint_write_time_ms = 12;
+  double checkpoint_sync_time_ms = 13;
+  uint64 buffers_checkpoint = 14;
+  uint64 buffers_clean = 15;
+  uint64 maxwritten_clean = 16;
+  uint64 buffers_backend = 17;          // PG <=16; on PG17 always 0.
+  uint64 buffers_backend_fsync = 18;    // PG <=16; on PG17 always 0.
+  uint64 buffers_alloc = 19;
+}
+
+
+message ReplicationSample {
+  int64  sampled_at_unix_micros = 1;
+  int32  pid = 2;
+  string usename = 3;
+  string application_name = 4;
+  string client_addr = 5;
+  string state = 6;                      // streaming | catchup | startup | …
+  string sync_state = 7;                 // sync | async | potential | quorum
+  uint64 write_lag_bytes = 10;           // pg_wal_lsn_diff(local WAL position, write_lsn)
+  uint64 flush_lag_bytes = 11;
+  uint64 replay_lag_bytes = 12;
+  double write_lag_ms = 13;              // 0 if NULL.
+  double flush_lag_ms = 14;
+  double replay_lag_ms = 15;
+  // Raw LSNs as text (e.g. "2D/4F1A8B30"). Let the server compute exact
+  // byte distances between primary and each replica without depending on
+  // the agent's lag math. Empty string if NULL.
+  string sent_lsn = 20;                  // Last position sent to this connection.
+  string write_lsn = 21;
+  string flush_lsn = 22;
+  string replay_lsn = 23;
+  optional bool logical_sender = 24;
+  string slot_name = 25;
+}
+
+
+message IoSample {
+  reserved 2, 3;  // Former window_end_unix_micros and reset tags.
+
+  int64  sampled_at_unix_micros = 1;
+
+  string backend_type = 4;               // e.g. client_backend, autovacuum_worker
+  string object = 5;                     // relation | temp_relation
+  string context = 6;                    // normal | vacuum | bulkread | bulkwrite
+
+  uint64 reads = 10;
+  uint64 writes = 11;
+  uint64 writebacks = 12;
+  uint64 extends = 13;
+  uint64 hits = 14;
+  uint64 evictions = 15;
+  uint64 reuses = 16;
+  uint64 fsyncs = 17;
+  double read_time_ms = 18;
+  double write_time_ms = 19;
+  double writeback_time_ms = 20;
+  double extend_time_ms = 21;
+  double fsync_time_ms = 22;
+  sfixed64 source_epoch = 60;  // PostgreSQL instance lifetime and role; zero on older agents.
+}
+
+// ---------------------------------------------------------------------------
+// pg_locks - only sampled when an activity sample shows contention. Each
+// snapshot is the full lock table at one instant; cheap to store, useful for
+// after-the-fact lock-graph reconstruction.
+// ---------------------------------------------------------------------------
+
+message LockSnapshot {
+  int64  sampled_at_unix_micros = 1;
+  repeated LockEntry entries = 10;
+}
+
+message LockEntry {
+  int32  pid = 1;
+  string locktype = 2;                   // relation | transactionid | tuple | …
+  string database = 3;
+  string schema = 4;                     // empty for non-relation locks
+  string relation = 5;                   // empty for non-relation locks
+  string mode = 6;                       // AccessShareLock | ExclusiveLock | …
+  bool   granted = 7;
+  string virtual_transaction = 8;
+  string wait_event_type = 9;
+  string wait_event = 10;
+  // PIDs blocking this lock acquisition. Only populated when granted=false
+  // AND wait_event_type='Lock' - i.e. this backend is waiting for a lock.
+  // Empty for granted holders or for non-Lock waits (ClientRead, etc.).
+  repeated int32 blocking_pids = 11;
+}
+
+
+// pg_replication_slots - one row per slot. A logical slot whose consumer
+// stops draining keeps WAL pinned until disk fills; physical-replica slots
+// behave the same when the standby disappears.
+message ReplicationSlotSample {
+  int64  sampled_at_unix_micros = 1;
+
+  string slot_name = 2;
+  string slot_type = 3;                  // physical | logical
+  string database = 4;                   // empty for physical
+  bool   active = 5;
+  string wal_status = 6;                 // reserved | extended | unreserved | lost (PG13+)
+  // Bytes between current WAL flush LSN and the slot's restart_lsn. The
+  // single most important number: when this grows unbounded, disk fills.
+  int64  retained_wal_bytes = 7;
+  optional int64 safe_wal_size_bytes = 8;        // PG13+, may be 0 / negative
+  string restart_lsn = 9;                // text for display
+  string confirmed_flush_lsn = 10;       // logical slots only
+
+  // PG16+: true when a logical slot on a standby has been invalidated by a
+  // recovery conflict. Always false on older PG or on the primary side.
+  bool   conflicting = 11;
+  // PG17+: true when the slot is replicated to physical standbys listed in
+  // synchronized_standby_slots, so it survives a failover.
+  bool   failover = 12;
+  string invalidation_reason = 13;
+}
+
+// pg_publication + pg_publication_tables. Per-database catalog snapshot
+// of logical-replication publications. Inventory + drift detection -
+// "what changed since yesterday" - rather than time-series. Tables are
+// inlined so the server can persist publication + member list as one
+// upsert per (database, publication).
+message PublicationSnapshot {
+  int64  sampled_at_unix_micros = 1;
+  string database = 2;
+  string pubname = 3;
+  string pubowner = 4;
+  bool   puballtables = 5;
+  bool   pubinsert = 6;
+  bool   pubupdate = 7;
+  bool   pubdelete = 8;
+  bool   pubtruncate = 9;
+  bool   pubviaroot = 10;
+  repeated PublicationTableRef tables = 11;
+}
+
+message PublicationTableRef {
+  string schema_name = 1;
+  string relation = 2;
+}
+
+// pg_stat_replication_slots - one row per logical slot, PG14+. Tracks
+// logical decoding internals: how much WAL the decoder spilled to disk
+// (logical_decoding_work_mem too small) versus streamed in-progress
+// (slot consumer is keeping up). All counters are cumulative; the
+// server derives per-window deltas from successive samples.
+message LogicalDecodingSample {
+  int64 source_epoch = 90;
+  int64  sampled_at_unix_micros = 1;
+
+  string slot_name = 2;
+  // Decoded transactions whose changes were spilled to disk because they
+  // hit logical_decoding_work_mem.
+  int64  spill_txns = 3;
+  int64  spill_count = 4;        // multiple spill events per txn possible
+  int64  spill_bytes = 5;
+  // In-progress transactions streamed to the consumer before commit
+  // (requires the subscriber to support streaming).
+  int64  stream_txns = 6;
+  int64  stream_count = 7;
+  int64  stream_bytes = 8;
+  int64  total_txns = 9;
+  int64  total_bytes = 10;
+  int64  stats_reset_unix_micros = 11;
+}
+
+// pg_stat_archiver - one row, cluster-wide. If `last_failed_time` is more
+// recent than `last_archived_time`, PITR is silently dead until somebody
+// fixes the archive_command.
+message ArchiverSample {
+  int64 source_epoch = 9;
+  int64  sampled_at_unix_micros = 1;
+
+  int64  archived_count = 2;
+  int64  failed_count = 3;
+  string last_archived_wal = 4;          // empty if none
+  int64  last_archived_time_unix_micros = 5;
+  string last_failed_wal = 6;
+  int64  last_failed_time_unix_micros = 7;
+  int64  stats_reset_unix_micros = 8;
+}
+
+//
+// Vacuum can only remove tuples older than the oldest xmin still visible to
+// any live transaction, replication slot, or prepared transaction. When that
+// xmin is far behind current_xid, dead tuples accumulate and tables bloat.
+// Single most useful number for diagnosing "vacuum keeps running but bloat
+// keeps growing" - the answer is usually "some long transaction or an idle
+// logical replication slot is holding everything back."
+message XminHorizonSample {
+  int64  sampled_at_unix_micros = 1;
+  // Age (in xids) of the overall oldest xmin across all sources.
+  int64  oldest_xmin_age = 2;
+  // Which category drove the overall oldest_xmin. One of:
+  // "backend" | "replication_slot" | "prepared_xact" | "" (no holder).
+  string oldest_xmin_source = 3;
+  // Human-readable identifier of the holder (e.g. "pid=12345" for backend,
+  // slot name for replication_slot, GID for prepared_xact). Empty if no
+  // holder.
+  string oldest_xmin_holder = 4;
+  // Per-source breakouts so the UI can show "backend X, slot Y, prepared
+  // xact Z" side-by-side. Zero means no holder in that category.
+  int64  backend_xmin_age = 10;
+  int64  replication_slot_xmin_age = 11;
+  int64  prepared_xact_xmin_age = 12;
+}
+
+//
+// Operators routinely need to know "what's actually set on this server?" -
+// shared_buffers, work_mem, autovacuum_freeze_max_age, track_io_timing, the
+// full list. The agent ships pg_settings on each cluster cycle; the server
+// keeps the latest snapshot per target (settings change rarely; historical
+// audit is out of scope).
+//
+// Sensitive values (primary_conninfo) are redacted at the SQL level so
+// passwords never leave the customer's database.
+message SettingsSnapshot {
+  int64 sampled_at_unix_micros = 1;
+  repeated Setting settings = 2;
+}
+
+message Setting {
+  bool pending_restart = 12;
+  string name = 1;        // e.g. "shared_buffers"
+  string value = 2;       // current value as text (with primary_conninfo redacted)
+  string unit = 3;        // empty if unitless; otherwise "8kB", "ms", etc.
+  string boot_val = 4;    // built-in default - used to compute "overridden"
+  string reset_val = 5;   // value RESET would restore
+  string source = 6;      // "default" | "configuration file" | "command line" | ...
+  string short_desc = 7;  // human-readable description
+  string category = 8;    // e.g. "Resource Usage / Memory"
+  string vartype = 9;     // bool | string | enum | integer | real
+  string max_val = 10;    // pg_settings.max_val in `unit`; empty when NULL (protocol 8)
+  string min_val = 11;    // pg_settings.min_val in `unit`; empty when NULL (protocol 8)
+}
+
+//
+// Extensions are per-database in Postgres (a CREATE EXTENSION in DB foo
+// is invisible from DB bar). The agent collects on each DB it scans and
+// the server keeps the latest cross-database list per target. The Configuration
+// UI surfaces this so operators can spot:
+//   - extensions installed but at an old version (e.g. pg_stat_statements
+//     stuck at 1.10 on PG18 because nobody ran `ALTER EXTENSION ... UPDATE`)
+//   - extensions present in some databases but missing in others
+//   - what's actually in use across the cluster
+message ExtensionRow {
+  string database = 1;
+  string name = 2;
+  string schema = 3;        // e.g. "public"
+  string version = 4;       // pg_extension.extversion, e.g. "1.11"
+  string description = 5;   // obj_description(oid, 'pg_extension'), may be empty
+}
+
+// ---------------------------------------------------------------------------
+// TimescaleDB hypertables - per-hypertable aggregates from
+// timescaledb_information.hypertables + hypertable_compression_stats().
+// ---------------------------------------------------------------------------
+//
+// One row per hypertable per size cycle. Per-chunk detail is opt-in via the
+// agent's `timescale_chunks` knob (off by default; hypertables with thousands
+// of chunks would otherwise dominate the wire). When chunks are collected
+// the aggregates here MUST still match the sum of per-chunk values - so the
+// frontend can show "total size: 1.2 TB" even when chunk-level rows aren't
+// being shipped.
+message HypertableSnapshot {
+  int64  sampled_at_unix_micros = 1;
+  string database = 2;
+  string schema = 3;
+  string hypertable = 4;            // The user-facing relation name.
+  uint32 num_dimensions = 10;       // Almost always 1 (time-only).
+  uint32 num_chunks = 11;
+  // Size aggregates - match the columns from hypertable_detailed_size():
+  uint64 table_bytes = 20;          // heap across all chunks
+  uint64 index_bytes = 21;          // indexes across all chunks
+  uint64 toast_bytes = 22;
+  uint64 total_bytes = 23;          // sum of the above
+  // Compression stats - populated only when compression is enabled.
+  bool   compression_enabled = 30;
+  uint32 num_compressed_chunks = 31;
+  // Pre/post compression bytes across all compressed chunks. Ratio is
+  // computed on the server: before_total / after_total.
+  uint64 before_compression_total_bytes = 32;
+  uint64 after_compression_total_bytes = 33;
+  // Oldest + newest chunk time-range (only meaningful when the partitioning
+  // column is timestamp/timestamptz; 0 when not).
+  int64  oldest_chunk_start_unix_micros = 40;
+  int64  newest_chunk_end_unix_micros = 41;
+}
+
+// ---------------------------------------------------------------------------
+// timescaledb_information.jobs + job_stats - Timescale's background
+// scheduler. Compression policies, retention policies, continuous aggregate
+// refresh jobs, user-defined jobs all show up here.
+//
+// Failing jobs (last_run_status != 'Success' or last_run_status='Failed')
+// are the single most useful operational signal: a stuck retention policy
+// means the disk eventually fills.
+// ---------------------------------------------------------------------------
+message TimescaleJobStat {
+  int64  sampled_at_unix_micros = 1;
+  string database = 2;              // Job catalog is per-DB on Timescale.
+  int32  job_id = 3;
+  string application_name = 4;      // "Compression Policy [1001]" etc.
+  string proc_schema = 5;
+  string proc_name = 6;             // "policy_compression", "policy_retention",
+                                    // "policy_refresh_continuous_aggregate", …
+  string hypertable_schema = 10;    // Hypertable the job targets (may be empty
+  string hypertable_name = 11;      // for user-defined jobs).
+  bool   scheduled = 20;
+  string schedule_interval = 21;    // ISO-8601 INTERVAL as text, e.g. "12:00:00"
+  // Last run.
+  int64  last_run_started_unix_micros = 30;
+  int64  last_run_finished_unix_micros = 31;
+  string last_run_status = 32;      // "Success" | "Failed" | "" (never run)
+  string last_run_error_message = 33;
+  // Lifetime counters.
+  uint64 total_runs = 40;
+  uint64 total_successes = 41;
+  uint64 total_failures = 42;
+  // Next scheduled.
+  int64  next_start_unix_micros = 50;
+}
+
+// ---------------------------------------------------------------------------
+// timescaledb_information.continuous_aggregates - caggs are
+// materialized views on hypertables that auto-refresh via a policy.
+// ---------------------------------------------------------------------------
+message ContinuousAggregateSnapshot {
+  int64  sampled_at_unix_micros = 1;
+  string database = 2;
+  string view_schema = 3;
+  string view_name = 4;
+  string materialization_hypertable_schema = 5;
+  string materialization_hypertable_name = 6;
+  bool   materialized_only = 10;    // SELECT only on the materialization, no
+                                    // real-time union with the underlying.
+  bool   finalized = 11;            // TS 2.7+ "finalized" form.
+  bool   compression_enabled = 12;
+  // Refresh lag: how far behind the watermark this cagg's materialization
+  // is, in microseconds of the time-bucket dimension. 0 = caught up.
+  // Computed agent-side from the cagg's watermark vs. underlying hypertable.
+  int64  refresh_lag_micros = 20;
+}

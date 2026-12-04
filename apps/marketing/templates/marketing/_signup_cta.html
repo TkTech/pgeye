@@ -1,0 +1,5 @@
+{% if signup_open %}
+  <a class="btn btn-primary{% if large %} btn-lg{% endif %}" href="/signup">Start a trial</a>
+{% else %}
+  <span class="signup-closed" aria-disabled="true">Start a trial <small>Closed Beta</small></span>
+{% endif %}

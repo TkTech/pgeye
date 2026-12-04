@@ -1,0 +1,20 @@
+{% load notification_text %}{% autoescape off %}{% if digest %}pgeye found {{ count }} update{{ count|pluralize }} for {{ organization_name|single_line }}.{% else %}pgeye - {{ organization_name|single_line }}{% endif %}
+
+{% for m in messages %}{% if m.is_resolved %}RESOLVED{% else %}{{ m.level|upper }}{% endif %}: {{ m.title|single_line }}
+Server: {{ m.target_name|single_line }}
+Check: {{ m.rule_title|single_line }}
+{% if m.summary %}{{ m.summary }}
+{% endif %}{% if m.remediation and not m.is_resolved %}
+Suggested fix:
+{{ m.remediation_text }}
+{% endif %}{% if m.url %}
+{{ m.url }}
+{% endif %}{% if m.object_url %}{{ m.object_label|default:"View object"|single_line }}: {{ m.object_url }}
+{% endif %}
+--
+{% endfor %}
+Change what you receive: {{ public_url }}/app/profile
+
+pgeye never runs anything against your database. Suggested fixes are yours to
+review and apply.
+{% endautoescape %}

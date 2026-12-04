@@ -1,0 +1,5 @@
+{% load static %}
+<picture>
+  <source data-dark-screenshot media="(prefers-color-scheme: dark)" srcset="{% static 'marketing/images/screenshot-'|add:view|add:'-dark.png' %}">
+  <img src="{% static 'marketing/images/screenshot-'|add:view|add:'.png' %}" width="1440" height="900" alt="{{ alt }}" loading="{{ loading|default:'lazy' }}">
+</picture>

@@ -1,0 +1,20 @@
+# The !reset tags require Docker Compose 2.24 or newer.
+services:
+  postgres:
+    tmpfs:
+      - /var/lib/postgresql
+    volumes: !override
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/01-pgeye.sql:ro
+    ports: !reset []
+  backend:
+    # Test database creation and teardown use a direct PostgreSQL connection.
+    depends_on: !override
+      redis:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://pgeye:pgeye@postgres:5432/pgeye
+    ports: !reset []
+  pgbouncer:
+    ports: !reset []

@@ -1,0 +1,275 @@
+{% extends "marketing/base.html" %}
+
+{% block content %}
+<section class="hero">
+  <div class="container">
+    <h1>The Postgres dashboard you've always wanted</h1>
+    <div class="cta">
+      {% include "marketing/_signup_cta.html" with large=True %}
+      <a class="btn btn-link" href="/login">or sign in</a>
+    </div>
+    <p class="hero-note">30-day free trial, no credit card required.</p>
+    <p class="hero-note">Want to self-host? <a href="https://github.com/TkTech/pgeye">Check out GitHub</a>.</p>
+  </div>
+</section>
+
+<section class="features">
+  <div class="container">
+    <div class="feature">
+      <div class="feature-text">
+        <h2>Server Overview</h2>
+        <p>
+          At-a-glance overview of every key health metric for your
+          server.
+        </p>
+      </div>
+      <figure class="feature-image">
+        {% include "marketing/_screenshot.html" with view="overview" alt="Overview page" loading="eager" only %}
+      </figure>
+    </div>
+
+    <div class="feature">
+      <figure class="feature-image">
+        {% include "marketing/_screenshot.html" with view="queries" alt="Queries page" only %}
+      </figure>
+      <div class="feature-text">
+        <h2>Query Monitoring</h2>
+        <p>
+            Instantly identify troublesome queries at any point in time. Tracks
+            detailed information on per-query IO usage, CPU time, cache hits,
+            disk spills, WAL cost, and much more. </p>
+      </div>
+    </div>
+
+    <div class="feature">
+      <div class="feature-text">
+        <h2>Time Range Comparison</h2>
+        <p>
+          Side-by-side comparison of any metric across any two points
+          in time. See exactly how your database's behavior changed
+          between deployments, version upgrades, configuration changes,
+          etc.
+        </p>
+      </div>
+      <figure class="feature-image">
+        {% include "marketing/_screenshot.html" with view="compare" alt="Top queries for the last hour compared with the hour before" only %}
+      </figure>
+    </div>
+
+    <div class="feature">
+      <figure class="feature-image">
+        {% include "marketing/_screenshot.html" with view="advisor" alt="Advisor page" only %}
+      </figure>
+      <div class="feature-text">
+        <h2>Advisor</h2>
+        <p>
+          A comprehensive advisor finds issues before your customers do, with
+          more than 50 checks: sequence exhaustion, unindexed foreign keys,
+          vacuum backlog, wraparound risk, slots retaining WAL, and much more.
+        </p>
+      </div>
+    </div>
+
+    <div class="feature">
+      <div class="feature-text">
+        <h2>Connection Monitoring</h2>
+        <p>
+          With Postgres, connections are a precious and limited resource. Track
+          misbehaving clients, leaking connections, spikes from background
+          workers, or any other connection.
+        </p>
+      </div>
+      <figure class="feature-image">
+        {% include "marketing/_screenshot.html" with view="backends" alt="Backends page" only %}
+      </figure>
+    </div>
+
+    <div class="feature">
+      <figure class="feature-image">
+        {% include "marketing/_screenshot.html" with view="locks" alt="Locks page" only %}
+      </figure>
+      <div class="feature-text">
+        <h2>Lock Analysis</h2>
+        <p>
+          The full blocking chain behind every lock wait, down to the
+          query each session was running - at any point in time.
+        </p>
+      </div>
+    </div>
+
+    <div class="feature">
+      <div class="feature-text">
+        <h2>Table Monitoring</h2>
+        <p>
+          See how every table is growing and how it is actually being
+          accessed, alongside the queries that touch it.
+        </p>
+      </div>
+      <figure class="feature-image">
+        {% include "marketing/_screenshot.html" with view="tables" alt="Tables page" only %}
+      </figure>
+    </div>
+
+    <div class="feature">
+      <figure class="feature-image">
+        {% include "marketing/_screenshot.html" with view="indexes" alt="Indexes page" only %}
+      </figure>
+      <div class="feature-text">
+        <h2>Index Usage</h2>
+        <p>
+            Track every index at a glance - growth over time, bloat, IO usage,
+            unused indexes, total and individual partition cost, and much more.
+        </p>
+      </div>
+    </div>
+
+    <div class="feature">
+      <div class="feature-text">
+        <h2>Vacuum Monitoring</h2>
+        <p>
+          See which tables autovacuum is keeping up with and which it is not.
+          When cleanup stalls, find what is holding back the xmin horizon. Track
+          current and recent vacuum runs including progress.
+        </p>
+      </div>
+      <figure class="feature-image">
+        {% include "marketing/_screenshot.html" with view="vacuum" alt="Vacuum page" only %}
+      </figure>
+    </div>
+
+    <div class="feature">
+      <figure class="feature-image">
+        {% include "marketing/_screenshot.html" with view="io" alt="I/O page" only %}
+      </figure>
+      <div class="feature-text">
+        <h2>I/O Analysis</h2>
+        <p>
+            Identify exactly where your IO usage is coming from no matter the source
+            - queries, indexes, vacuums, background backends, the WAL and more. The
+            perfect tool for IOPS woes.
+        </p>
+      </div>
+    </div>
+
+    <div class="feature">
+      <div class="feature-text">
+        <h2>Replication Monitoring</h2>
+        <p>
+          Lag for every replica. Instantly know when a slot is retaining WAL or
+          a standby drops out of sync.
+        </p>
+      </div>
+      <figure class="feature-image">
+        {% include "marketing/_screenshot.html" with view="replication" alt="Replication page" only %}
+      </figure>
+    </div>
+
+    <div class="tiles-block">
+      <h2>And More!</h2>
+      <ul class="tiles">
+        <li>
+          <h3>Planner Statistics</h3>
+          <p>Never-analyzed and stale tables, with per-column statistics.</p>
+        </li>
+        <li>
+          <h3>Configuration</h3>
+          <p>Settings with value, default and source. Extensions and versions per database.</p>
+        </li>
+        <li>
+          <h3>TimescaleDB</h3>
+          <p>Hypertables, chunks, compression ratio and background jobs.</p>
+        </li>
+        <li>
+          <h3>Alerts</h3>
+          <p>Slack, Discord, PagerDuty and email.</p>
+        </li>
+        <li>
+          <h3>Team and SSO</h3>
+          <p>Roles, invitations, two-factor status and SAML single sign-on.</p>
+        </li>
+        <li>
+          <h3>Audit Log</h3>
+          <p>Who, What, When</p>
+        </li>
+      </ul>
+    </div>
+
+    <div class="feature">
+      <figure class="feature-image privacy-flow" aria-label="Query normalization example">
+        <div class="privacy-card">
+          <div class="privacy-label">On your database</div>
+          <pre class="sql"><code><span class="kw">SELECT</span> *
+<span class="kw">FROM</span> users
+<span class="kw">WHERE</span> email = <span class="str">'alice@example.com'</span>
+  <span class="kw">AND</span> password_hash = <span class="str">'$2b$12$...'</span></code></pre>
+        </div>
+        <div class="privacy-arrow">agent fingerprints + normalizes</div>
+        <div class="privacy-card">
+          <div class="privacy-label">Sent to pgeye</div>
+          <pre class="sql"><code><span class="kw">SELECT</span> *
+<span class="kw">FROM</span> users
+<span class="kw">WHERE</span> email = <span class="param">$1</span>
+  <span class="kw">AND</span> password_hash = <span class="param">$2</span></code></pre>
+        </div>
+      </figure>
+      <div class="feature-text">
+        <h2>Your data stays on your side of the wire.</h2>
+        <p>
+          The agent runs inside your network and makes only outbound
+          calls. We never connect to your database - there are no
+          inbound rules to add, no firewall holes to punch.
+        </p>
+        <p>
+          Query text is fingerprinted and normalized at the agent before
+          anything leaves the host. Literals and parameters are stripped -
+          what reaches pgeye is the query's shape, not its data.
+        </p>
+      </div>
+    </div>
+
+    <div class="feature">
+      <div class="feature-text">
+        <h2>Partitions and hypertables, rolled up by default.</h2>
+        <p>
+          Other tools show your <code>events</code> table as 200 rows of
+          <code>_hyper_42_*_chunk</code> noise, each with a fraction of
+          the real counters. pgeye understands your partitions, and your
+          TimescaleDB hypertables too.
+        </p>
+        <p>
+          The result: one row for the table that exists in your schema,
+          with totals that match reality - and a one-click expand when
+          you actually want to see the chunks.
+        </p>
+      </div>
+      <figure class="feature-image privacy-flow" aria-label="Partition rollup example">
+        <div class="privacy-card">
+          <div class="privacy-label">What other tools show</div>
+          <table class="partition-table">
+            <tbody>
+              <tr><td>events</td><td class="muted">0 calls</td></tr>
+              <tr><td>_hyper_42_3001_chunk</td><td>1.2M</td></tr>
+              <tr><td>_hyper_42_3002_chunk</td><td>980K</td></tr>
+              <tr><td>_hyper_42_3003_chunk</td><td>850K</td></tr>
+              <tr class="ellipsis"><td colspan="2">… 197 more rows</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="privacy-arrow">rolled up by pgeye</div>
+        <div class="privacy-card">
+          <div class="privacy-label">What pgeye shows</div>
+          <table class="partition-table">
+            <tbody>
+              <tr class="rollup">
+                <td>events <span class="badge-chunks">hypertable · 200 chunks</span></td>
+                <td>12.4M</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </figure>
+    </div>
+  </div>
+</section>
+
+{% endblock %}
