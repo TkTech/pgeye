@@ -438,9 +438,8 @@ jobs:
         with:
           context: .
           file: Dockerfile
-          push: true
           platforms: linux/amd64
-          tags: ${{ env.REGISTRY }}/${{ env.APP_IMAGE }}:candidate-${{ github.run_id }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.APP_IMAGE }},push=true,push-by-digest=true,name-canonical=true
           labels: |
             service=pgeye
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -454,9 +453,8 @@ jobs:
         with:
           context: .
           file: docker/agent.Dockerfile
-          push: true
           platforms: linux/amd64
-          tags: ${{ env.REGISTRY }}/${{ env.AGENT_IMAGE }}:candidate-${{ github.run_id }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.AGENT_IMAGE }},push=true,push-by-digest=true,name-canonical=true
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}

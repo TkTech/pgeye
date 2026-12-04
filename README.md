@@ -12,7 +12,7 @@ Instantly bootstrap the dev server, including 24 hours of sample data:
 make demo
 ```
 
-Public hosting and dev-side documentation are still essentially non-existant -
+Public hosting and dev-side documentation are still essentially nonexistent -
 PRs welcome! Good place to start is the Makefile.
 
 ## Screenshots
@@ -134,7 +134,7 @@ drops out of sync.
 
 ## LLM Usage & Contributions
 
-LLMs usage is allowed, *however*, you are always personally responsible for your
+LLM use is allowed, but you are always personally responsible for your
 code. Low-quality PRs that have obviously not had any human eyes on them or are
 of an unreviewable size and scope will be immediately closed.
 

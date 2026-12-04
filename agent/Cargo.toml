@@ -3,6 +3,7 @@ resolver = "2"
 members = ["crates/pgeye-agent"]
 
 [workspace.package]
+license = "FSL-1.1-MIT"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
