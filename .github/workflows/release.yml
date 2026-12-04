@@ -44,12 +44,17 @@ jobs:
         env:
           PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
+          version=${GITHUB_REF_NAME#v}
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ || ${#version} -gt 128 ]]; then
+            echo "Expected a release tag such as v1.2.3 or v1.2.3-rc.1" >&2
+            exit 1
+          fi
           for name in pgeye pgeye-agent; do
             package=app
             if [[ "$name" == pgeye-agent ]]; then package=agent; fi
             image="ghcr.io/${GITHUB_REPOSITORY,,}/$package"
             digest=$(jq -er --arg name "$name" '.images[$name]' images.json)
-            tags=(--tag "$image:$GITHUB_SHA")
+            tags=(--tag "$image:$GITHUB_SHA" --tag "$image:$version")
             if [[ "$PRERELEASE" == false ]]; then tags+=(--tag "$image:latest"); fi
             docker buildx imagetools create --prefer-index=false "${tags[@]}" "$image@$digest"
           done
