@@ -40,6 +40,7 @@ export default function LoginPage({ initialEmail = '', callbackUrl, title, reaut
   const [error, setError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [mfaStep, setMfaStep] = useState(reauthenticateMfa);
+  const [verifyPending, setVerifyPending] = useState(false);
   const [mfaCode, setMfaCode] = useState('');
   const [step, setStep] = useState<'email' | 'password' | 'sso'>('email');
   const [ssoOrgSlug, setSsoOrgSlug] = useState<string | null>(null);
@@ -53,6 +54,7 @@ export default function LoginPage({ initialEmail = '', callbackUrl, title, reaut
     if (reauthenticateMfa) return;
     pendingLoginFlows()
       .then((flows) => {
+        if (flows.includes('verify_email')) setVerifyPending(true);
         if (flows.includes('mfa_authenticate')) setMfaStep(true);
       })
       .catch(() => undefined);
@@ -87,6 +89,11 @@ export default function LoginPage({ initialEmail = '', callbackUrl, title, reaut
 
   const doLogin = async () => {
     const result = await login(email, password);
+    if (result.pendingFlows.includes('verify_email')) {
+      setVerifyPending(true);
+      setPassword('');
+      return;
+    }
     if (!result.authenticated && result.pendingFlows.includes('mfa_authenticate')) {
       setMfaStep(true);
       return;
@@ -223,6 +230,7 @@ export default function LoginPage({ initialEmail = '', callbackUrl, title, reaut
         </div>
       ) : null}
       <h1 className="pg-title mb-3">{title ?? t('auth.login.title')}</h1>
+      {verifyPending && <p role="status">{t('auth.verify.checkInbox')}</p>}
       <form onSubmit={onSubmit} className="d-flex flex-column gap-3">
         <FormMessage id="login-error" msg={error ? { kind: 'err', text: error } : null} />
         <div>

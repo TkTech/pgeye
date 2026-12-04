@@ -69,7 +69,8 @@ async def _signup(
         content_type="application/json",
         headers=HEADERS,
     )
-    assert r.status_code == 200, r.content
+    assert r.status_code == 401, r.content
+    assert {"id": "verify_email", "is_pending": True} in r.json()["data"]["flows"]
     return r
 
 
@@ -81,7 +82,11 @@ async def test_signup_sends_verification_email(client: AsyncClient, transactiona
     assert mail.outbox[0].to == ["verify@x.com"]
 
     boot = await client.get("/api/auth/bootstrap")
-    assert boot.json()["user"]["email_verified"] is False
+    assert boot.json()["user"] is None
+    denied = await client.post(
+        "/api/targets", data={"name": "pending"}, content_type="application/json", headers=HEADERS
+    )
+    assert denied.status_code == 401
 
 
 async def test_verify_email_marks_address_verified(
@@ -90,6 +95,16 @@ async def test_verify_email_marks_address_verified(
     mail.outbox = []
     email = f"u-{uuid4().hex[:6]}@x.com"
     await _signup(client, email)
+    mail.outbox.clear()
+    pending = await client.post(
+        f"{ALLAUTH}/auth/login",
+        data={"email": email, "password": "verifypass99"},
+        content_type="application/json",
+        headers=HEADERS,
+    )
+    assert pending.status_code == 401
+    assert {"id": "verify_email", "is_pending": True} in pending.json()["data"]["flows"]
+    assert len(mail.outbox) == 1
     key = _extract_key(mail.outbox[0])
 
     r = await client.post(
@@ -98,12 +113,24 @@ async def test_verify_email_marks_address_verified(
         content_type="application/json",
         headers=HEADERS,
     )
-    assert r.status_code == 200, r.content
+    assert r.status_code == 401, r.content
     assert await EmailAddress.objects.filter(
         user__email=email, email=email, verified=True
     ).aexists()
+    login = await client.post(
+        f"{ALLAUTH}/auth/login",
+        data={"email": email, "password": "verifypass99"},
+        content_type="application/json",
+        headers=HEADERS,
+    )
+    assert login.status_code == 200, login.content
     boot = await client.get("/api/auth/bootstrap")
     assert boot.json()["user"]["email_verified"] is True
+    assert boot.json()["organizations"][0]["role"] == "owner"
+    created = await client.post(
+        "/api/targets", data={"name": "verified"}, content_type="application/json", headers=HEADERS
+    )
+    assert created.status_code == 201
 
 
 async def test_verify_email_invalid_key(client: AsyncClient, transactional_db: None) -> None:
@@ -121,7 +148,8 @@ async def test_password_reset_flow(client: AsyncClient, transactional_db: None) 
     """Redeem the emailed reset token and sign in with the replacement password."""
     _csrf(client)
     email = f"r-{uuid4().hex[:6]}@x.com"
-    await sync_to_async(User.objects.create_user)(email=email, password="oldpw1234567")
+    user = await sync_to_async(User.objects.create_user)(email=email, password="oldpw1234567")
+    await EmailAddress.objects.acreate(user=user, email=email, primary=True, verified=True)
 
     mail.outbox = []
     r = await client.post(
