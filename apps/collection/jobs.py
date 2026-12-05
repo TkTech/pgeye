@@ -11,7 +11,7 @@ from django.db import OperationalError, connection, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
-from apps.ingest.models import MonitoringSnapshot
+from apps.ingest.vacuums import prune_vacuum_snapshots
 from apps.targets.models import Target
 
 from . import models
@@ -39,9 +39,7 @@ def _prune_target(target_id: str | UUID, cutoff: dt.datetime) -> None:
         return
 
     history_start = timezone.now() - dt.timedelta(days=35)
-    MonitoringSnapshot.objects.filter(
-        target_id=target_id, source="annotation_vacuums", sampled_at__lt=history_start
-    ).delete()
+    prune_vacuum_snapshots(target_id, history_start)
     models.Annotation.objects.filter(
         Q(end__lt=history_start) | Q(end__isnull=True, last_observed_at__lt=history_start),
         target_id=target_id,

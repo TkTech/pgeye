@@ -9,9 +9,9 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.collection.models import Annotation
-from apps.ingest.annotations import VacuumObservations, observation
 from apps.ingest.jobs import _persist_envelope, _upsert_relation_schemas
 from apps.ingest.proto import pgeye_pb2 as pb
+from apps.ingest.vacuums import VacuumObservations
 
 if TYPE_CHECKING:
     from django.test import AsyncClient
@@ -46,6 +46,11 @@ def test_counter_events_and_recovery(target: Target) -> None:
         "17",
         "23",
     }
+    reset_event = events.get(kind="stats_reset")
+    assert (reset_event.priority, reset_event.scopes) == ("high", ["statement-counters"])
+    gap = events.get(kind="query_gap", payload__object_name="17")
+    assert gap.scopes == ["database/app", "query/17", "query/app/17"]
+    assert gap.priority == "high"
     rows = _fetch_statement_series(
         str(target.pk), 17, start, start + dt.timedelta(minutes=6), 60, hourly=False
     )
@@ -82,6 +87,14 @@ def test_index_observations_require_two_complete_ordered_catalogs(target: Target
         ("index_removed", "new", (start + dt.timedelta(minutes=2)).isoformat()),
     ]
 
+    for event in events:
+        assert event.priority == "high"
+        assert event.scopes == [
+            "database/app",
+            "table/app/public/orders",
+            "index/app/public/orders/new",
+        ]
+
 
 @pytest.mark.usefixtures("transactional_db")
 async def test_one_feed_filters_unknown_kinds_and_overlapping_ranges(
@@ -112,14 +125,15 @@ async def test_one_feed_filters_unknown_kinds_and_overlapping_ranges(
     ]
     stamp = start + dt.timedelta(minutes=20)
     rows.extend(
-        observation(
-            target_id=target.pk,
+        Annotation(
+            target=target,
             at=stamp,
-            kind="index_added",
-            database="app",
-            schema="public",
-            relation="orders" if i < 45 else "lines",
-            object_name=f"idx_{i}",
+            end=stamp,
+            kind="service.notice",
+            key=str(i),
+            priority="low",
+            scopes=["service/api" if i < 45 else "service/worker"],
+            payload={"label": "Service notice", "description": f"Build {i}"},
         )
         for i in range(52)
     )
@@ -136,15 +150,15 @@ async def test_one_feed_filters_unknown_kinds_and_overlapping_ranges(
     assert sorted(item["payload"]["build"] for item in scoped) == [0, 1, 2]
     assert sum(item["end"] is None for item in scoped) == 2
     compact = (
-        await authed_client.get(
-            path, {**params, "compact": "true", "scopes": "table/app/public/orders"}
-        )
+        await authed_client.get(path, {**params, "compact": "true", "scopes": "service/api"})
     ).json()
     assert len(compact) == 4 and sum(item["count"] for item in compact) == 45
-    assert all("object_name" in item["payload"] for item in compact if item["count"] == 1)
+    assert all(
+        item["payload"]["label"] == "Service notice" for item in compact if item["count"] == 1
+    )
     summary = next(item for item in compact if item["count"] > 1)
     assert summary["scopes"] == [] and summary["payload"] == {}
-    assert summary["kind"] == "index_added" and summary["priority"] == "high"
+    assert summary["kind"] == "service.notice" and summary["priority"] == "low"
     assert (await authed_client.get(f"/api/collection/{uuid4()}/annotations")).status_code == 404
 
 
@@ -191,7 +205,14 @@ def test_vacuum_annotation_consumes_complete_database_reads(target: Target) -> N
     send(15, empty="app")
     assert runs.get(key="11").last_observed_at == start + dt.timedelta(seconds=20)
     assert runs.get(key="12").last_observed_at == start
-    assert runs.get(key="11").end is None
+    open_run = runs.get(key="11")
+    assert open_run.end is None
+    assert open_run.priority == "normal"
+    assert open_run.scopes == [
+        "database/app",
+        "table/app/public/orders",
+        "maintenance/app/public/orders",
+    ]
     assert runs.get(key="12").end == start + dt.timedelta(seconds=20)
     send(25, (11,), query=int((start + dt.timedelta(seconds=23)).timestamp() * 1e6))
     assert runs.filter(key="11").count() == 2

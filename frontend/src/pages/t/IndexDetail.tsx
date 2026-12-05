@@ -1,5 +1,5 @@
-import { annotationScope, databaseEvents } from '@/components/charts/annotationScopes';
-import { PageAnnotations } from '@/components/charts/PageAnnotations';
+import { annotationScope, databaseEvents } from './annotations/scopes';
+import { PageAnnotations } from './annotations/PageAnnotations';
 import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';

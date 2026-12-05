@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useContext, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
 import { useTimeWindows } from '@/contexts/TimeRangeContext';
@@ -15,9 +16,18 @@ export interface AnnotationFeedProps {
   children: ReactNode;
 }
 
+export interface AnnotationSubject {
+  item: AnnotationOut;
+  targetId: string;
+  range: WindowParams;
+}
+
+export type AnnotationPresentation = Pick<ChartAnnotation, 'label' | 'detail' | 'note' | 'timeLabel'>;
+
 export function TimelineAnnotations({ tier, kinds, scopes, compact = false, present, children }: AnnotationFeedProps & {
-  present: (item: AnnotationOut, targetId: string, range: WindowParams) => Pick<ChartAnnotation, 'label' | 'detail' | 'note' | 'timeLabel'>;
+  present?: (subject: AnnotationSubject) => AnnotationPresentation | undefined;
 }) {
+  const { t } = useTranslation();
   const { targetId = '' } = useParams();
   const { params, compareParams, compareUntil } = useTimeWindows(tier);
   const filters = { compact, ...(kinds && { kinds: kinds.join(',') }), ...(scopes && { scopes: scopes.join(',') }) };
@@ -29,13 +39,20 @@ export function TimelineAnnotations({ tier, kinds, scopes, compact = false, pres
   });
 
   function annotations(data: AnnotationOut[] | undefined, range: WindowParams): ChartAnnotation[] {
-    return (data ?? []).map(item => ({
-      id: item.id, at: Date.parse(item.at), kind: item.kind, priority: item.priority, scopes: item.scopes,
-      payload: item.payload, count: item.count,
-      ...(item.coverage && { coverage: item.coverage.map(([lo, hi]) => [Date.parse(lo), Date.parse(hi)] as const) }),
-      ...(item.end !== item.at && { end: item.end === null ? null : Date.parse(item.end) }),
-      ...present(item, targetId, range),
-    }));
+    return (data ?? []).map(item => {
+      const presentation = present?.({ item, targetId, range }) ?? {
+        label: typeof item.payload.label === 'string' ? item.payload.label : item.kind,
+        detail: typeof item.payload.description === 'string' ? item.payload.description : undefined,
+      };
+      return {
+        id: item.id, at: Date.parse(item.at), kind: item.kind, priority: item.priority, scopes: item.scopes,
+        payload: item.payload, count: item.count,
+        ...(item.coverage && { coverage: item.coverage.map(([lo, hi]) => [Date.parse(lo), Date.parse(hi)] as const) }),
+        ...(item.end !== item.at && { end: item.end === null ? null : Date.parse(item.end) }),
+        ...presentation,
+        ...(item.count > 1 && { detail: t('timeline.moreEvents', { count: item.count }) }),
+      };
+    });
   }
   return <ChartAnnotationContext.Provider value={{
     enabled: true, compact, current: annotations(current.data, params), previous: annotations(previous.data, compareParams),

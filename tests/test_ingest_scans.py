@@ -29,7 +29,7 @@ from tests.advisors.test_evidence import evaluate
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from apps.ingest.annotations import VacuumObservations
+    from apps.ingest.vacuums import VacuumObservations
     from apps.targets.models import Target
 
 type Upload = tuple[
