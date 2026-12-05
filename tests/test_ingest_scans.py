@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Unpack
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -9,6 +9,7 @@ import psycopg
 import pytest
 from django.test import Client
 from django.utils import timezone
+from typing_extensions import TypedDict
 
 from apps.advisors.models import Finding
 from apps.collection.models import (
@@ -28,11 +29,18 @@ from tests.advisors.test_evidence import evaluate
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
+    from apps.ingest.annotations import VacuumObservations
     from apps.targets.models import Target
 
 type Upload = tuple[
     Callable[..., IngestEnvelope], Callable[..., int], Callable[[int], None], AsyncMock
 ]
+
+
+class PersistOptions(TypedDict, total=False, closed=True):
+    server_info: dict[str, object] | None
+    publication_times: dict[str, dt.datetime] | None
+    vacuum_scan: VacuumObservations | None
 
 
 @pytest.fixture
@@ -139,16 +147,12 @@ def test_split_scan_advances_findings_only_after_commit(
         target_id: str | UUID,
         env: IngestEnvelope,
         received: dt.datetime,
-        *,
-        server_info: dict[str, object] | None = None,
-        publication_times: dict[str, dt.datetime] | None = None,
+        **options: Unpack[PersistOptions],
     ) -> int:
         """Fail persistence partway through the scan to exercise transactional rollback."""
         if env.scan_part_index == 1:
             raise ValueError("interrupted")
-        return persist(
-            target_id, env, received, server_info=server_info, publication_times=publication_times
-        )
+        return persist(target_id, env, received, **options)
 
     with monkeypatch.context() as patch:
         patch.setattr(jobs, "_persist_envelope", fail_middle)
@@ -293,15 +297,11 @@ def test_old_ready_scan_survives_pruning_on_its_final_attempt(
         target_id: str | UUID,
         env: IngestEnvelope,
         received: dt.datetime,
-        *,
-        server_info: dict[str, object] | None = None,
-        publication_times: dict[str, dt.datetime] | None = None,
+        **options: Unpack[PersistOptions],
     ) -> int:
         """Run the reconciler while the original job still owns its scan."""
         assert jobs._prune_exhausted_sync() == 0
-        return persist(
-            target_id, env, received, server_info=server_info, publication_times=publication_times
-        )
+        return persist(target_id, env, received, **options)
 
     monkeypatch.setattr(jobs, "_persist_envelope", sweep_then_persist)
     process(1)
@@ -330,14 +330,10 @@ def test_upload_is_acknowledged_while_scan_is_persisting(
         target_id: str | UUID,
         env: IngestEnvelope,
         received: dt.datetime,
-        *,
-        server_info: dict[str, object] | None = None,
-        publication_times: dict[str, dt.datetime] | None = None,
+        **options: Unpack[PersistOptions],
     ) -> int:
         """Suspend persistence after the first part until the upload attempt completes."""
-        result = persist(
-            target_id, env, received, server_info=server_info, publication_times=publication_times
-        )
+        result = persist(target_id, env, received, **options)
         if env.sequence == 1:
             paused.set()
             assert resume.wait(10)
@@ -480,16 +476,12 @@ def test_publication_replacement_survives_empty_missing_and_late_scans(
         target_id: str | UUID,
         env: IngestEnvelope,
         received: dt.datetime,
-        *,
-        server_info: dict[str, object] | None = None,
-        publication_times: dict[str, dt.datetime] | None = None,
+        **options: Unpack[PersistOptions],
     ) -> int:
         """Fail the second part after the first part has written its provisional state."""
         if env.scan_part_index == 1:
             raise ValueError("interrupted publication scan")
-        return persist(
-            target_id, env, received, server_info=server_info, publication_times=publication_times
-        )
+        return persist(target_id, env, received, **options)
 
     with monkeypatch.context() as patch:
         patch.setattr(jobs, "_persist_envelope", fail_second_part)

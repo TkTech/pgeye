@@ -24,6 +24,7 @@ import type {
   ActivityLatestOut,
   ActivitySeriesOut,
   ActivitySeriesParams,
+  AnnotationOut,
   ArchiverOut,
   ArchiverParams,
   ArchiverSeriesOut,
@@ -53,6 +54,7 @@ import type {
   IoSeriesOut,
   IoSeriesParams,
   JobsOut,
+  ListAnnotationsParams,
   ListDatabasesParams,
   ListIndexesParams,
   ListStatementsParams,
@@ -5390,6 +5392,126 @@ export function useTableTotalSizeSeries<TData = Awaited<ReturnType<typeof tableT
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getTableTotalSizeSeriesQueryOptions(targetId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+export const getListAnnotationsUrl = (targetId: string,
+    params?: ListAnnotationsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/collection/${encodeURIComponent(String(targetId))}/annotations?${stringifiedParams}` : `/api/collection/${encodeURIComponent(String(targetId))}/annotations`
+}
+
+/**
+ * Read overlapping points and ranges. Kind and scope lists use comma-separated opaque keys.
+ *
+ * Compact reads keep up to three individual examples plus the remaining count per bucket
+ * for dense point buckets. Overflow ranges merge only where they touch or overlap.
+ * Coverage spans describe observed activity within a range, clipped to the requested window.
+ * @summary List Annotations
+ */
+export const listAnnotations = async (targetId: string,
+    params?: ListAnnotationsParams, options?: RequestInit): Promise<AnnotationOut[]> => {
+
+  return pgeyeFetch<AnnotationOut[]>(getListAnnotationsUrl(targetId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAnnotationsQueryKey = (targetId: string,
+    params?: ListAnnotationsParams,) => {
+    return [
+    `/api/collection/${targetId}/annotations`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAnnotationsQueryOptions = <TData = Awaited<ReturnType<typeof listAnnotations>>, TError = unknown>(targetId: string,
+    params?: ListAnnotationsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnnotations>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnnotationsQueryKey(targetId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnnotations>>> = ({ signal }) => listAnnotations(targetId,params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: targetId !== null && targetId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnnotations>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnnotationsQueryResult = NonNullable<Awaited<ReturnType<typeof listAnnotations>>>
+export type ListAnnotationsQueryError = unknown
+
+
+export function useListAnnotations<TData = Awaited<ReturnType<typeof listAnnotations>>, TError = unknown>(
+ targetId: string,
+    params: undefined |  ListAnnotationsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnnotations>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnnotations>>,
+          TError,
+          Awaited<ReturnType<typeof listAnnotations>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListAnnotations<TData = Awaited<ReturnType<typeof listAnnotations>>, TError = unknown>(
+ targetId: string,
+    params?: ListAnnotationsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnnotations>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnnotations>>,
+          TError,
+          Awaited<ReturnType<typeof listAnnotations>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListAnnotations<TData = Awaited<ReturnType<typeof listAnnotations>>, TError = unknown>(
+ targetId: string,
+    params?: ListAnnotationsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnnotations>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Annotations
+ */
+
+export function useListAnnotations<TData = Awaited<ReturnType<typeof listAnnotations>>, TError = unknown>(
+ targetId: string,
+    params?: ListAnnotationsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnnotations>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnnotationsQueryOptions(targetId,params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

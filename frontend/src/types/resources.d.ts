@@ -1689,6 +1689,33 @@ export default interface Resources {
       "toTime": "End time (UTC)",
       "utc": "All times UTC"
     },
+    "timeline": {
+      "analyze": "Manual analyze",
+      "autoanalyze": "Autoanalyze",
+      "completionUnconfirmed": "Completion unconfirmed",
+      "confirmedFinishedBy": "Confirmed finished by {{time}}",
+      "currentConfiguration": "Current configuration",
+      "events_one": "{{count}} event",
+      "events_other": "{{count}} events",
+      "gap": "Query counter discontinuity",
+      "indexAdded": "Index first observed",
+      "indexRemoved": "Index no longer observed",
+      "lastSeen": "Last seen {{time}}",
+      "moreEvents_one": "{{count}} more event",
+      "moreEvents_other": "{{count}} more events",
+      "observedBetween": "Observed between {{from}} and {{to}}",
+      "open": "Open at end of window",
+      "partial": "Partial query totals · a counter interval is missing in this window.",
+      "reset": "Statement statistics reset",
+      "resetValue": "Reset value",
+      "restartCleared": "Restart no longer pending",
+      "restartPending": "Restart pending",
+      "server": "Server-wide",
+      "settingAdded": "Added",
+      "settingRemoved": "Removed",
+      "settingsChanged": "PostgreSQL settings changed",
+      "vacuum": "Vacuum"
+    },
     "timescale": {
       "captions": {
         "hypertables": "Hypertables",

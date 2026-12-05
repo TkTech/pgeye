@@ -1,3 +1,5 @@
+import { queryEvents } from '@/components/charts/annotationScopes';
+import { PageAnnotations } from '@/components/charts/PageAnnotations';
 import { useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -115,7 +117,7 @@ export default function QueriesPage() {
   const columns: Column<StatementRow>[] = useStatementColumns({ targetId });
 
   return (
-    <>
+    <PageAnnotations tier="metrics" compact kinds={queryEvents}>
       <PageHeader title={t('queries.title')} />
       <CardStack>
         <MissingStatStatementsBanner targetId={targetId} />
@@ -160,6 +162,6 @@ export default function QueriesPage() {
           />
         </DetailCard>
       </CardStack>
-    </>
+    </PageAnnotations>
   );
 }

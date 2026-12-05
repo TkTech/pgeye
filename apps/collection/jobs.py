@@ -8,9 +8,10 @@ from typing import TYPE_CHECKING
 
 from chancy import job
 from django.db import OperationalError, connection, transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
+from apps.ingest.models import MonitoringSnapshot
 from apps.targets.models import Target
 
 from . import models
@@ -36,6 +37,15 @@ def _prune_target(target_id: str | UUID, cutoff: dt.datetime) -> None:
     target = Target.objects.filter(pk=target_id).only("server_info").first()
     if not target:
         return
+
+    history_start = timezone.now() - dt.timedelta(days=35)
+    MonitoringSnapshot.objects.filter(
+        target_id=target_id, source="annotation_vacuums", sampled_at__lt=history_start
+    ).delete()
+    models.Annotation.objects.filter(
+        Q(end__lt=history_start) | Q(end__isnull=True, last_observed_at__lt=history_start),
+        target_id=target_id,
+    ).delete()
 
     for model, cursors, histories in (
         (models.StatementIdentity, ["cursor"], ["deltas"]),

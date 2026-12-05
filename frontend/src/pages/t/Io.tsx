@@ -1,3 +1,5 @@
+import { databaseEvents } from '@/components/charts/annotationScopes';
+import { PageAnnotations } from '@/components/charts/PageAnnotations';
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Trans, useTranslation } from 'react-i18next';
@@ -135,7 +137,7 @@ export default function IoPage() {
   const noTiming = h && h.track_io_timing === false;
 
   return (
-    <>
+    <PageAnnotations tier="metrics" compact kinds={[...databaseEvents, "vacuum"]}>
       <PageHeader title={t('io.title')} />
 
       <CardStack>
@@ -293,7 +295,7 @@ export default function IoPage() {
           />
         </div>
       </CardStack>
-    </>
+    </PageAnnotations>
   );
 }
 

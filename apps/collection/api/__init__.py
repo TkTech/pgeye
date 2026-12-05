@@ -16,6 +16,7 @@ for module in (
     "storage",
     "table_detail",
     "tables",
+    "timeline",
     "timescale",
     "vacuum",
     "xmin",
