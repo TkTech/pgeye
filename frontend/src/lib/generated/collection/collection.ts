@@ -5423,7 +5423,7 @@ export const getListAnnotationsUrl = (targetId: string,
  * Read overlapping points and ranges. Kind and scope lists use comma-separated opaque keys.
  *
  * Compact reads keep up to three individual examples plus the remaining count per bucket
- * for dense point buckets. Overflow ranges merge only where they touch or overlap.
+ * for dense point buckets. Overflow ranges preserve gaps at 1/2048 of the window.
  * Coverage spans describe observed activity within a range, clipped to the requested window.
  * @summary List Annotations
  */
