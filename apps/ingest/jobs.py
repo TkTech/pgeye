@@ -68,7 +68,7 @@ from .models import CollectorRead, IngestBatch, MonitoringSnapshot, display_labe
 from .proto import pgeye_pb2
 from .relations import TableCounters, analyze_changes, index_changes
 from .settings import store_settings
-from .statements import query_gap, record_statement_reset
+from .statements import MarkerChange, marker_change, observe_info_marker, query_gap
 from .vacuums import VacuumObservations
 
 if TYPE_CHECKING:
@@ -987,7 +987,7 @@ def _persist_cursor_deltas(
         .order_by("identity_id")
     }
     events: list[Annotation] = []
-    reset_times: dict[dt.datetime, tuple[dt.datetime, dt.datetime]] = {}
+    marker_changes: dict[dt.datetime, MarkerChange] = {}
     idle_ids = defaultdict(list)
     new_deltas: list[Model] = []
     new_states: list[Model] = []
@@ -1042,20 +1042,18 @@ def _persist_cursor_deltas(
             )
             and last_at < at
         ):
-            marker_changed = (
-                marker is not None
-                and marker != last_marker
-                and (last_marker is not None or last_at < marker <= at)
-            )
+            change = marker_change(marker, last_marker, last_at, at) if marker is not None else None
             reset = (
                 at - last_at > _MAX_DELTA_INTERVAL
                 or epoch != cur.source_epoch
                 or vals[0] < last_vals[0]
-                or marker_changed
+                or change is not None
             )
             if reset and isinstance(d, StatementCounters) and not fresh:
-                if marker_changed and marker is not None:
-                    reset_times.setdefault(marker, (last_at, at))
+                if change is not None:
+                    prior = marker_changes.get(change.reported)
+                    if prior is None or (change.confirmed and not prior.confirmed):
+                        marker_changes[change.reported] = change
                 elif vals[0] < last_vals[0] and epoch == cur.source_epoch:
                     events.append(query_gap(target_id, d.database, d.fingerprint, last_at, at))
             diffs = tuple(
@@ -1124,8 +1122,8 @@ def _persist_cursor_deltas(
             setattr(cur, spec.reset_marker_field, marker)
         (new_cursors if fresh else changed_cursors).append(cur)
 
-    for reported, (previous_at, sampled) in reset_times.items():
-        record_statement_reset(target_id, reported, previous_at, sampled)
+    for change in marker_changes.values():
+        change.publish(target_id)
     Annotation.objects.bulk_create(events, batch_size=1000, ignore_conflicts=True)
 
     if idle_ids:
@@ -1992,28 +1990,7 @@ def _persist_envelope(
             received_at,
         )
         if info_rows:
-            info = info_rows[0]
-            if info.stats_reset:
-                previous_info = (
-                    StatementsInfoSample.objects.filter(
-                        target_id=target_id,
-                        sampled_at__lt=info.sampled_at,
-                    )
-                    .order_by("-sampled_at")
-                    .values_list("sampled_at", "stats_reset")
-                    .first()
-                )
-                if (
-                    previous_info
-                    and previous_info[1] != info.stats_reset
-                    and (
-                        previous_info[1] is not None
-                        or previous_info[0] < info.stats_reset <= info.sampled_at
-                    )
-                ):
-                    record_statement_reset(
-                        target_id, info.stats_reset, previous_info[0], info.sampled_at
-                    )
+            observe_info_marker(target_id, info_rows[0])
             StatementsInfoSample.objects.bulk_create(
                 info_rows, batch_size=10, ignore_conflicts=True
             )

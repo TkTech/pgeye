@@ -57,6 +57,89 @@ def test_counter_events_and_recovery(target: Target) -> None:
     assert [r["calls"] for r in rows] == [None, 100, None, 30, None, 10]
 
 
+@pytest.mark.parametrize("source", ["statements", "info", "both"])
+def test_first_future_reset_marker_is_one_gap(target: Target, source: str) -> None:
+    """Skip the uncertain interval, then resume deltas without repeating the marker."""
+    from apps.collection.api.statements import _fetch_statement_series
+
+    start = timezone.now().replace(second=0, microsecond=0) - dt.timedelta(minutes=10)
+    reported = start + dt.timedelta(seconds=85)
+    for minute, calls in enumerate((100, 120, 130)):
+        at = start + dt.timedelta(minutes=minute)
+        stamp = int(at.timestamp() * 1e6)
+        marker = int(reported.timestamp() * 1e6) if minute else 0
+        batch = pb.IngestEnvelope()
+        if source in {"statements", "both"}:
+            for fp in (17, 23):
+                batch.statements.add(
+                    database="app",
+                    fingerprint=fp,
+                    calls=calls,
+                    sampled_at_unix_micros=stamp,
+                    stats_reset_unix_micros=marker,
+                )
+        if source in {"info", "both"}:
+            batch.statements_info.sampled_at_unix_micros = stamp
+            batch.statements_info.stats_reset_unix_micros = marker
+        _persist_envelope(target.pk, batch, at)
+        _persist_envelope(target.pk, batch, at)
+
+    event = Annotation.objects.get(target=target)
+    assert (event.kind, event.scopes, event.at) == (
+        "query_gap",
+        ["statement-counters"],
+        start + dt.timedelta(minutes=1),
+    )
+    assert event.payload["reported_at"] == reported.isoformat()
+    if source != "info":
+        rows = _fetch_statement_series(
+            str(target.pk), 17, start, start + dt.timedelta(minutes=3), 60, hourly=False
+        )
+        assert [row["calls"] for row in rows] == [None, None, 10]
+
+
+def test_later_statement_evidence_confirms_a_shared_gap(target: Target) -> None:
+    """A statement with a prior marker can confirm an ambiguous cluster-wide observation."""
+    start = timezone.now().replace(microsecond=0) - dt.timedelta(minutes=10)
+    reported = start + dt.timedelta(minutes=5)
+    for minute in range(3):
+        at = start + dt.timedelta(minutes=minute)
+        stamp = int(at.timestamp() * 1e6)
+        batch = pb.IngestEnvelope()
+        if minute != 1:
+            marker = reported if minute else start - dt.timedelta(days=1)
+            batch.statements.add(
+                database="app",
+                fingerprint=17,
+                calls=100 + minute,
+                sampled_at_unix_micros=stamp,
+                stats_reset_unix_micros=int(marker.timestamp() * 1e6),
+            )
+        batch.statements_info.sampled_at_unix_micros = stamp
+        batch.statements_info.stats_reset_unix_micros = (
+            int(reported.timestamp() * 1e6) if minute else 0
+        )
+        _persist_envelope(target.pk, batch, at)
+        if minute == 1:
+            assert Annotation.objects.get(target=target).kind == "query_gap"
+    event = Annotation.objects.get(target=target)
+    assert event.kind == "stats_reset"
+    assert event.payload["reported_at"] == reported.isoformat()
+
+
+def test_missing_info_marker_does_not_erase_the_baseline(target: Target) -> None:
+    """An unchanged database timestamp remains the baseline across a missing info marker."""
+    start = timezone.now().replace(microsecond=0) - dt.timedelta(minutes=10)
+    marker = int((start + dt.timedelta(minutes=5)).timestamp() * 1e6)
+    for minute, reported in enumerate((marker, 0, marker)):
+        at = start + dt.timedelta(minutes=minute)
+        batch = pb.IngestEnvelope()
+        batch.statements_info.sampled_at_unix_micros = int(at.timestamp() * 1e6)
+        batch.statements_info.stats_reset_unix_micros = reported
+        _persist_envelope(target.pk, batch, at)
+    assert not Annotation.objects.filter(target=target).exists()
+
+
 def test_index_observations_require_two_complete_ordered_catalogs(target: Target) -> None:
     """Replays, older scans and truncated inventories cannot manufacture DDL events."""
     start = timezone.now()
