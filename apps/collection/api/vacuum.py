@@ -317,7 +317,7 @@ _STITCH_CTE = f"""samples AS (
         pid, backend_start, database, schema, relation, phase, sampled_at,
         heap_blks_total, heap_blks_scanned, heap_blks_vacuumed,
         index_vacuum_count, num_dead_tuples,
-        query_start <> LAG(query_start) OVER w     AS changed_query,
+        query_start IS DISTINCT FROM LAG(query_start) OVER w AS changed_query,
         sampled_at - LAG(sampled_at) OVER w        AS gap,
         heap_blks_scanned - LAG(heap_blks_scanned) OVER w AS scanned_step,
         index_vacuum_count - LAG(index_vacuum_count) OVER w AS passes_step
@@ -461,7 +461,7 @@ SELECT
     sampled_at, backend_start, phase,
     heap_blks_total, heap_blks_scanned, heap_blks_vacuumed,
     index_vacuum_count, num_dead_tuples,
-    query_start <> LAG(query_start) OVER w              AS changed_query,
+    query_start IS DISTINCT FROM LAG(query_start) OVER w AS changed_query,
     sampled_at - LAG(sampled_at) OVER w                 AS gap,
     heap_blks_scanned - LAG(heap_blks_scanned) OVER w   AS scanned_step,
     index_vacuum_count - LAG(index_vacuum_count) OVER w AS passes_step

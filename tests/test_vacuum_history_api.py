@@ -204,6 +204,29 @@ async def test_vacuum_history_window_is_clamped_to_the_plan(
     assert [i["pid"] for i in r.json()["items"]] == [2, 1]
 
 
+async def test_vacuum_history_splits_on_nullable_query_start(
+    authed_client: AsyncClient, target: Target
+) -> None:
+    """List and detail agree when a worker gains or loses its query timestamp."""
+    start = timezone.now().replace(microsecond=0) - dt.timedelta(minutes=1)
+    for offset, query_start in enumerate((None, None, start, start, None)):
+        await _seed(
+            target,
+            sampled_at=start + dt.timedelta(seconds=offset),
+            pid=42,
+            query_start=query_start,
+            heap_blks_scanned=offset,
+        )
+    path = f"/api/collection/{target.id}/vacuum/runs"
+    runs = await authed_client.get(path)
+    assert [row["samples"] for row in runs.json()["items"]] == [1, 2, 2]
+    for offset, count in ((0, 2), (2, 2), (4, 1)):
+        detail = await authed_client.get(
+            f"{path}/pgeye/public/t/42/{int(start.timestamp()) + offset}"
+        )
+        assert detail.json()["samples"] == count
+
+
 async def test_vacuum_history_splits_runs_on_pid_reuse(
     authed_client: AsyncClient, target: Target
 ) -> None:
