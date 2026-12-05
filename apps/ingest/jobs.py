@@ -545,12 +545,11 @@ def _upsert_relation_schemas(
         new = by_key.get(key)
         if new is None:
             continue
-        if old.sampled_at > new.sampled_at:
+        if old.sampled_at >= new.sampled_at:
             del by_key[key]
             continue
         if (
-            old.sampled_at == new.sampled_at
-            or old.indexes_truncated
+            old.indexes_truncated
             or new.indexes_truncated
             or (old.database in incarnations and old.sampled_at < incarnations[old.database])
         ):

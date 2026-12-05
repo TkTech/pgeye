@@ -96,6 +96,31 @@ def test_index_observations_require_two_complete_ordered_catalogs(target: Target
         ]
 
 
+def test_conflicting_schema_replay_preserves_first_snapshot(target: Target) -> None:
+    """A same-time replay must not change the baseline used by the next catalog scan."""
+    from apps.collection.models import RelationSchemaSnapshot
+
+    start = timezone.now()
+
+    def snapshot(at: dt.datetime, name: str) -> pb.RelationSchemaSnapshot:
+        row = pb.RelationSchemaSnapshot(
+            database="app",
+            schema="public",
+            relation="orders",
+            sampled_at_unix_micros=int(at.timestamp() * 1e6),
+        )
+        row.indexes.add(index_name=name)
+        return row
+
+    for name in ("new", "stale"):
+        _upsert_relation_schemas(target.pk, [snapshot(start, name)], start)
+    stored = RelationSchemaSnapshot.objects.get(target=target)
+    assert [index["index_name"] for index in stored.indexes] == ["new"]
+    later = start + dt.timedelta(minutes=1)
+    _upsert_relation_schemas(target.pk, [snapshot(later, "new")], later)
+    assert not Annotation.objects.filter(target=target).exists()
+
+
 @pytest.mark.usefixtures("transactional_db")
 async def test_one_feed_filters_unknown_kinds_and_overlapping_ranges(
     authed_client: AsyncClient, target: Target
