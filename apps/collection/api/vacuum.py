@@ -317,6 +317,7 @@ _STITCH_CTE = f"""samples AS (
         pid, backend_start, database, schema, relation, phase, sampled_at,
         heap_blks_total, heap_blks_scanned, heap_blks_vacuumed,
         index_vacuum_count, num_dead_tuples,
+        query_start IS DISTINCT FROM LAG(query_start) OVER w AS changed_query,
         sampled_at - LAG(sampled_at) OVER w        AS gap,
         heap_blks_scanned - LAG(heap_blks_scanned) OVER w AS scanned_step,
         index_vacuum_count - LAG(index_vacuum_count) OVER w AS passes_step
@@ -333,6 +334,7 @@ boundaries AS (
             CASE
                 WHEN gap IS NULL THEN 1
                 WHEN gap > make_interval(secs => %(run_gap)s) THEN 1
+                WHEN changed_query THEN 1
                 WHEN scanned_step < 0 THEN 1
                 WHEN passes_step < 0 THEN 1
                 ELSE 0
@@ -340,6 +342,7 @@ boundaries AS (
         ) OVER (PARTITION BY {_IDENTITY} ORDER BY sampled_at) AS run_idx
     FROM samples
 )"""
+
 
 RUNS_SORT: dict[str, SortKey] = {
     "started": SortKey("started", "started_epoch"),
@@ -458,6 +461,7 @@ SELECT
     sampled_at, backend_start, phase,
     heap_blks_total, heap_blks_scanned, heap_blks_vacuumed,
     index_vacuum_count, num_dead_tuples,
+    query_start IS DISTINCT FROM LAG(query_start) OVER w AS changed_query,
     sampled_at - LAG(sampled_at) OVER w                 AS gap,
     heap_blks_scanned - LAG(heap_blks_scanned) OVER w   AS scanned_step,
     index_vacuum_count - LAG(index_vacuum_count) OVER w AS passes_step
@@ -484,6 +488,7 @@ class VacuumSample(TypedDict):
     index_vacuum_count: int
     num_dead_tuples: int
     gap: dt.timedelta | None
+    changed_query: bool | None
     scanned_step: int | None
     passes_step: int | None
 
@@ -525,6 +530,7 @@ def fetch_vacuum_run_detail(
     for r in rows:
         if run and (
             r["backend_start"] != run[0]["backend_start"]
+            or r["changed_query"]
             or (r["gap"] is not None and r["gap"].total_seconds() > RUN_GAP_SECONDS)
             or (r["scanned_step"] is not None and r["scanned_step"] < 0)
             or (r["passes_step"] is not None and r["passes_step"] < 0)

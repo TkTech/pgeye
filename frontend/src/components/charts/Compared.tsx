@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 
 import { Spinner } from '@/components/common/Spinner';
 import { useCompareSpans } from '@/contexts/TimeRangeContext';
@@ -15,7 +15,6 @@ const sameExtent = (a: Extent | null, b: Extent | null) => a?.[0] === b?.[0] && 
 
 export function Compared<T>({ current, previous, children }: Props<T>) {
   const spans = useCompareSpans();
-  const syncKey = useId();
   const [extents, setExtents] = useState<{ selected: Extent | null; compared: Extent | null }>(
     { selected: null, compared: null },
   );
@@ -27,12 +26,12 @@ export function Compared<T>({ current, previous, children }: Props<T>) {
   }, []);
   const shiftMs = spans ? spans.current.from - spans.previous.from : 0;
   const currentPane = useMemo(
-    () => ({ syncKey, zoomShiftMs: 0, peerExtent: extents.compared, reportExtent: reportCurrent }),
-    [syncKey, extents.compared, reportCurrent],
+    () => ({ period: 'current' as const, zoomShiftMs: 0, peerExtent: extents.compared, reportExtent: reportCurrent }),
+    [extents.compared, reportCurrent],
   );
   const previousPane = useMemo(
-    () => ({ syncKey, zoomShiftMs: shiftMs, peerExtent: extents.selected, reportExtent: reportPrevious }),
-    [syncKey, shiftMs, extents.selected, reportPrevious],
+    () => ({ period: 'previous' as const, zoomShiftMs: shiftMs, peerExtent: extents.selected, reportExtent: reportPrevious }),
+    [shiftMs, extents.selected, reportPrevious],
   );
 
   if (!spans) return <>{children(current)}</>;

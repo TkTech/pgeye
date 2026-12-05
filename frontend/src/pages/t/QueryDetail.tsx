@@ -1,3 +1,5 @@
+import { annotationScope, queryEvents } from './annotations/scopes';
+import { PageAnnotations } from './annotations/PageAnnotations';
 import { useMemo } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -75,16 +77,22 @@ export default function QueryDetailPage() {
       notFoundBefore={<MissingStatStatementsBanner targetId={targetId} />}
     >
       {(d) => (
-        <QueryDetailView
-          d={d}
-          was={detailWas}
-          targetId={targetId}
-          points={seriesQ.data?.points ?? []}
-          pointsWas={seriesWas?.points}
-          seriesLoading={seriesQ.isLoading}
-          window={rangeLabel}
-          windowMinutes={params.minutes}
-        />
+        <PageAnnotations tier="metrics" compact kinds={queryEvents} scopes={["server-settings", "statement-counters",
+          database ? annotationScope("query", database, fingerprint) : annotationScope("query", fingerprint),
+          ...(d.tables ?? []).filter(row => row.schema_exact && row.database)
+            .map(row => annotationScope("table", row.database, row.schema_name, row.relation)),
+        ]}>
+          <QueryDetailView
+            d={d}
+            was={detailWas}
+            targetId={targetId}
+            points={seriesQ.data?.points ?? []}
+            pointsWas={seriesWas?.points}
+            seriesLoading={seriesQ.isLoading}
+            window={rangeLabel}
+            windowMinutes={params.minutes}
+          />
+        </PageAnnotations>
       )}
     </ResourceDetail>
   );

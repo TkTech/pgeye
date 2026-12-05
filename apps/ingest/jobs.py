@@ -18,6 +18,7 @@ from psycopg.types.range import Range
 from apps.collection.models import (
     STATE_HEARTBEAT_MINUTES,
     ActivitySample,
+    Annotation,
     ArchiverSample,
     BackendActivitySample,
     BgwriterSample,
@@ -45,8 +46,6 @@ from apps.collection.models import (
     ReplicationSample,
     ReplicationSlotSample,
     ServerExtensionsSnapshot,
-    ServerSetting,
-    ServerSettingsSnapshot,
     StatementCursor,
     StatementDelta,
     StatementIdentity,
@@ -65,8 +64,12 @@ from apps.collection.models import (
 from apps.targets.models import Target
 
 from .coverage import record_reads, valid_publication_database
-from .models import CollectorRead, IngestBatch, display_label
+from .models import CollectorRead, IngestBatch, MonitoringSnapshot, display_label
 from .proto import pgeye_pb2
+from .relations import TableCounters, analyze_changes, index_changes
+from .settings import store_settings
+from .statements import MarkerChange, marker_change, observe_info_marker, query_gap
+from .vacuums import VacuumObservations
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -507,9 +510,53 @@ def _upsert_relation_schemas(
             autovacuum_overrides_known=overrides_known,
             **payload,
         )
-    rows = _current_relation_rows(RelationSchemaSnapshot, target_id, by_key)
-    if not rows:
+    if not by_key:
         return 0
+    databases, schemas, relations = zip(*by_key, strict=True)
+    previous = RelationSchemaSnapshot.objects.raw(
+        """
+        SELECT r.id, r.database, r.schema, r.relation, r.sampled_at, r.indexes, r.indexes_truncated
+        FROM collection_relationschemasnapshot r
+        JOIN unnest(%s::text[], %s::text[], %s::text[]) k(db, ns, rel)
+          ON (r.database, r.schema, r.relation) = (k.db, k.ns, k.rel)
+        WHERE r.target_id = %s
+        """,
+        [list(databases), list(schemas), list(relations), target_id],
+    )
+    inventory = (
+        MonitoringSnapshot.objects.filter(target_id=target_id, source="database_inventory")
+        .values_list("data", flat=True)
+        .first()
+        or {}
+    )
+    incarnations = {
+        db: dt.datetime.fromisoformat(member["since"])
+        for db in set(databases)
+        if (member := inventory.get(db)) and member.get("new_incarnation")
+    }
+    by_key = {
+        key: row
+        for key, row in by_key.items()
+        if key[0] not in incarnations or row.sampled_at >= incarnations[key[0]]
+    }
+    events = []
+    for old in previous.iterator():
+        key = old.database, old.schema, old.relation
+        new = by_key.get(key)
+        if new is None:
+            continue
+        if old.sampled_at >= new.sampled_at:
+            del by_key[key]
+            continue
+        if (
+            old.indexes_truncated
+            or new.indexes_truncated
+            or (old.database in incarnations and old.sampled_at < incarnations[old.database])
+        ):
+            continue
+        events.extend(index_changes(target_id, old, new))
+    Annotation.objects.bulk_create(events, ignore_conflicts=True)
+    rows = list(by_key.values())
     RelationSchemaSnapshot.objects.bulk_create(
         rows,
         update_conflicts=True,
@@ -597,37 +644,6 @@ def _upsert_column_stats(
         ],
     )
     return len(rows)
-
-
-@dataclass(slots=True)
-class TableCounters:
-    sampled_at_unix_micros: int
-    source_epoch: int
-    database: str
-    schema: str
-    relation: str
-    parent_schema: str
-    parent_relation: str
-    seq_scan: int
-    seq_tup_read: int
-    idx_scan: int
-    idx_tup_fetch: int
-    n_tup_ins: int
-    n_tup_upd: int
-    n_tup_del: int
-    n_tup_hot_upd: int
-    vacuum_count: int
-    autovacuum_count: int
-    analyze_count: int
-    autoanalyze_count: int
-    n_live_tup: int
-    n_dead_tup: int
-    n_mod_since_analyze: int
-    last_vacuum: dt.datetime | None
-    last_autovacuum: dt.datetime | None
-    last_analyze: dt.datetime | None
-    last_autoanalyze: dt.datetime | None
-    frozen_xid_age: int | None
 
 
 def _adapt_table_sample(tbl: pgeye_pb2.TableSample) -> TableCounters:
@@ -970,6 +986,8 @@ def _persist_cursor_deltas(
         .filter(identity_id__in=ids)
         .order_by("identity_id")
     }
+    events: list[Annotation] = []
+    marker_changes: dict[dt.datetime, MarkerChange] = {}
     idle_ids = defaultdict(list)
     new_deltas: list[Model] = []
     new_states: list[Model] = []
@@ -1024,16 +1042,20 @@ def _persist_cursor_deltas(
             )
             and last_at < at
         ):
+            change = marker_change(marker, last_marker, last_at, at) if marker is not None else None
             reset = (
                 at - last_at > _MAX_DELTA_INTERVAL
                 or epoch != cur.source_epoch
                 or vals[0] < last_vals[0]
-                or (
-                    marker is not None
-                    and marker != last_marker
-                    and (last_marker is not None or marker > last_at)
-                )
+                or change is not None
             )
+            if reset and isinstance(d, StatementCounters) and not fresh:
+                if change is not None:
+                    prior = marker_changes.get(change.reported)
+                    if prior is None or (change.confirmed and not prior.confirmed):
+                        marker_changes[change.reported] = change
+                elif vals[0] < last_vals[0] and epoch == cur.source_epoch:
+                    events.append(query_gap(target_id, d.database, d.fingerprint, last_at, at))
             diffs = tuple(
                 0 if reset else max(v - lv, 0) for v, lv in zip(vals, last_vals, strict=True)
             )
@@ -1049,6 +1071,9 @@ def _persist_cursor_deltas(
                 )
             elif not reset and vals == last_vals and spec in (_STATEMENT_SPEC, _TABLE_STATS_SPEC):
                 idle_ids[at].append(iid)
+
+        if not fresh and isinstance(d, TableCounters) and isinstance(cur, TableStatsCursor):
+            events.extend(analyze_changes(target_id, d, cur, at))
 
         if isinstance(cur, IndexUsageCursor):
             if reset or at - last_at > dt.timedelta(minutes=2 * STATE_HEARTBEAT_MINUTES):
@@ -1096,6 +1121,10 @@ def _persist_cursor_deltas(
         if spec.reset_marker_field and marker is not None:
             setattr(cur, spec.reset_marker_field, marker)
         (new_cursors if fresh else changed_cursors).append(cur)
+
+    for change in marker_changes.values():
+        change.publish(target_id)
+    Annotation.objects.bulk_create(events, batch_size=1000, ignore_conflicts=True)
 
     if idle_ids:
         source = "statements" if spec is _STATEMENT_SPEC else "tables"
@@ -1352,45 +1381,6 @@ def _upsert_extensions(
     ServerExtensionsSnapshot.objects.update_or_create(
         target_id=target_id,
         defaults={"sampled_at": sampled_at, "extensions": payload},
-    )
-    return len(payload)
-
-
-def _upsert_settings(
-    target_id: str | UUID,
-    sample: pgeye_pb2.SettingsSnapshot | None,
-    received_at: dt.datetime,
-) -> int:
-    """Replace the single ServerSettingsSnapshot row for this target with
-    the latest pg_settings dump. Returns the count of settings persisted
-    (for the ingest log line)."""
-    if sample is None or sample.sampled_at_unix_micros == 0:
-        return 0
-    payload: list[ServerSetting] = [
-        {
-            "name": s.name,
-            "value": s.value,
-            "unit": s.unit,
-            "boot_val": s.boot_val,
-            "reset_val": s.reset_val,
-            "source": s.source,
-            "short_desc": s.short_desc,
-            "category": s.category,
-            "vartype": s.vartype,
-            "max_val": s.max_val,
-            "min_val": s.min_val,
-            "pending_restart": s.pending_restart,
-        }
-        for s in sample.settings
-    ]
-    sampled_at = _ts_required(sample.sampled_at_unix_micros, received_at)
-    if ServerSettingsSnapshot.objects.filter(
-        target_id=target_id, sampled_at__gt=sampled_at
-    ).exists():
-        return 0
-    ServerSettingsSnapshot.objects.update_or_create(
-        target_id=target_id,
-        defaults={"sampled_at": sampled_at, "settings": payload},
     )
     return len(payload)
 
@@ -1763,6 +1753,7 @@ def _persist_scan(
     extensions = []
     extensions_at = None
     publication_times = {}
+    vacuums = VacuumObservations()
     seen = 0
     for sequence, payload, received_at, offset in (
         group.order_by("sequence")
@@ -1789,10 +1780,12 @@ def _persist_scan(
             received_at,
             server_info=server_info,
             publication_times=publication_times,
+            vacuum_scan=vacuums,
         )
         seen += 1
     if seen != count:
         raise ValueError("Incomplete staged scan")
+    vacuums.publish(target_id)
     if extensions_at is not None:
         _upsert_extensions(target_id, extensions, extensions_at)
     if server_info:
@@ -1877,6 +1870,7 @@ def _persist_envelope(
     *,
     server_info: dict[str, object] | None = None,
     publication_times: dict[str, dt.datetime] | None = None,
+    vacuum_scan: VacuumObservations | None = None,
 ) -> int:
     """Persist snapshots and target metadata in one savepoint so the caller can record a failed
     batch after the writes roll back.
@@ -1887,6 +1881,17 @@ def _persist_envelope(
             envelope,
             received_at,
             publication_times if publication_times is not None else {},
+        )
+        vacuums = vacuum_scan if vacuum_scan is not None else VacuumObservations()
+        vacuum_rows = _vacuum_progress_rows(target_id, envelope.vacuum_progress, received_at)
+        vacuums.collect(
+            target_id,
+            vacuum_rows,
+            (
+                (r.database, _ts_required(r.sampled_at_unix_micros, received_at))
+                for r in envelope.empty_reads
+                if r.source == "vacuum_progress"
+            ),
         )
         record_reads(target_id, envelope, received_at, _ts_required)
         sealed_at = _ts_required(envelope.sent_at_unix_micros, received_at)
@@ -1985,6 +1990,7 @@ def _persist_envelope(
             received_at,
         )
         if info_rows:
+            observe_info_marker(target_id, info_rows[0])
             StatementsInfoSample.objects.bulk_create(
                 info_rows, batch_size=10, ignore_conflicts=True
             )
@@ -1995,17 +2001,20 @@ def _persist_envelope(
         )
         if xmin_rows:
             XminHorizonSample.objects.bulk_create(xmin_rows, batch_size=10)
-        _upsert_settings(
-            target_id,
-            envelope.settings if envelope.HasField("settings") else None,
-            received_at,
-        )
+        if envelope.HasField("settings") and envelope.settings.sampled_at_unix_micros:
+            store_settings(
+                target_id,
+                envelope.settings,
+                _ts_required(envelope.settings.sampled_at_unix_micros, received_at),
+            )
         _upsert_extensions(target_id, list(envelope.extensions), sealed_at)
         VacuumProgressSample.objects.bulk_create(
-            _vacuum_progress_rows(target_id, envelope.vacuum_progress, received_at),
+            vacuum_rows,
             batch_size=500,
             ignore_conflicts=True,
         )
+        if vacuum_scan is None:
+            vacuums.publish(target_id)
         BgwriterSample.objects.bulk_create(
             _bgwriter_rows(target_id, envelope.bgwriter, received_at),
             batch_size=500,

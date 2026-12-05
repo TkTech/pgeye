@@ -786,3 +786,112 @@ a.pg-table-chip-candidate {
 .recharts-wrapper {
   font-size: 0.75rem;
 }
+
+.pg-chart-notches {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+}
+.pg-chart-marker {
+  position: absolute;
+  inset-block: 0;
+  &::before {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    border-inline-start: 1px dashed #001d24;
+    [data-bs-theme="dark"] & { border-color: #5eead4; }
+  }
+}
+.pg-chart-notch {
+  position: absolute;
+  top: -21px;
+  left: 0;
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 1rem;
+  background: transparent;
+  color: var(--pg-text);
+  pointer-events: auto;
+  &:hover .pg-chart-notch-count, &:focus-visible .pg-chart-notch-count {
+    background: var(--pg-action-bg);
+    color: white;
+  }
+}
+.pg-chart-notch-count {
+  display: grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding-inline: 4px;
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--pg-primary) 23%, var(--pg-bg));
+  font: 600 11px/1 var(--bs-body-font-family);
+  font-variant-numeric: lining-nums tabular-nums;
+  text-align: center;
+  > span { text-box: trim-both cap alphabetic; }
+}
+.pg-chart-annotation-tip {
+  z-index: 1080;
+  max-width: min(24rem, calc(100vw - 1rem));
+  max-height: min(22rem, 60vh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: .5rem .7rem;
+  border: 1px solid var(--pg-chart-tooltip-border);
+  border-radius: .3rem;
+  background: var(--pg-chart-tooltip-bg);
+  color: var(--pg-chart-tooltip-fg);
+  box-shadow: var(--bs-box-shadow-sm);
+  font-size: .8rem;
+}
+.pg-chart-annotation-tip > time {
+  display: block;
+  margin-bottom: .4rem;
+  color: var(--bs-secondary-color);
+  font-variant-numeric: tabular-nums;
+}
+.pg-chart-annotation-item + .pg-chart-annotation-item {
+  margin-top: .45rem;
+  padding-top: .45rem;
+  border-top: 1px solid var(--pg-border);
+}
+.pg-annotation-subject > a { font-family: var(--bs-font-monospace); }
+.pg-annotation-subject + .pg-annotation-subject { margin-top: .25rem; }
+
+.pg-chart-notches {
+  --annotation-range: #007687;
+  [data-bs-theme="dark"] & { --annotation-range: #5eead4; }
+}
+.pg-chart-range-shade, .pg-chart-range { position: absolute; inset-block: 0; }
+.pg-chart-range-shade { background: color-mix(in srgb, var(--annotation-range) 10%, transparent); }
+.pg-chart-range {
+  &[data-open] .pg-chart-range-bar { mask-image: linear-gradient(to right, black 0 calc(100% - 8px), transparent); }
+  &[data-start] { border-inline-start: 1px dashed var(--annotation-range); }
+  &[data-end] { border-inline-end: 1px dashed var(--annotation-range); }
+}
+.pg-chart-range-hit {
+  position: absolute;
+  inset-inline: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: auto;
+  &:hover, &:focus-visible { background: color-mix(in srgb, var(--annotation-range) 30%, transparent); }
+}
+.pg-chart-range-bar {
+  display: block;
+  position: relative;
+  height: 4px;
+  background: repeating-linear-gradient(to right, var(--annotation-range) 0 2px, transparent 2px 5px) center / 100% 1px no-repeat;
+  > i { position: absolute; inset-block: 0; background: var(--annotation-range); }
+}
+.pg-chart-marker[data-priority="high"] .pg-chart-notch-count {
+  color: var(--pg-action-fg, white);
+  background: var(--pg-action-bg);
+}

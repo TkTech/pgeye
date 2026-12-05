@@ -2,12 +2,55 @@ from __future__ import annotations
 
 from typing import Required, TypedDict, override
 
+from django.contrib.postgres.fields import ArrayField
+from django.contrib.postgres.indexes import GinIndex
 from django.db import models
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models.functions import Now
 from psycopg.types.multirange import Int8Multirange
 
 from apps.targets.models import Target
+
+
+class Annotation(models.Model):
+    """A point ends at its start. A range stays open until its producer supplies an end."""
+
+    target = models.ForeignKey(Target, on_delete=models.CASCADE)
+    at = models.DateTimeField()
+    end = models.DateTimeField(null=True)
+    last_observed_at = models.DateTimeField(null=True)
+    kind = models.CharField(max_length=100)
+    key = models.CharField(max_length=128)
+    priority = models.CharField(max_length=6, default="normal")
+    scopes = ArrayField(models.TextField(), default=list)
+    payload = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["target", "at", "kind", "key"], name="annotation_identity"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(end__isnull=True) | models.Q(end__gte=models.F("at")),
+                name="annotation_end_order",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(priority__in=("low", "normal", "high")),
+                name="annotation_priority",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["target", "end"]),
+            models.Index(
+                fields=["target", "end"],
+                name="annotation_ranges",
+                condition=models.Q(end__isnull=True) | models.Q(end__gt=models.F("at")),
+            ),
+            GinIndex(fields=["scopes"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind} on {self.target_id} at {self.at:%Y-%m-%d %H:%M}"
 
 
 class StatementText(models.Model):

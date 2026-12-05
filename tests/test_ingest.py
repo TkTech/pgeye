@@ -521,7 +521,7 @@ async def test_settings_snapshot_stores_bounds(target: Target) -> None:
     from django.utils import timezone
 
     from apps.collection.models import ServerSettingsSnapshot
-    from apps.ingest.jobs import _upsert_settings
+    from apps.ingest.settings import store_settings
 
     sample = pgeye_pb2.SettingsSnapshot(sampled_at_unix_micros=int(time.time() * 1e6))
     sample.settings.add(
@@ -529,7 +529,7 @@ async def test_settings_snapshot_stores_bounds(target: Target) -> None:
     )
     sample.settings.add(name="application_name", value="")
 
-    await sync_to_async(_upsert_settings)(target.id, sample, timezone.now())
+    await sync_to_async(store_settings)(target.id, sample, timezone.now())
 
     row = await ServerSettingsSnapshot.objects.aget(target=target)
     by_name = {s["name"]: s for s in row.settings}

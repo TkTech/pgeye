@@ -12,6 +12,9 @@ import { DataTable } from '@/components/common/DataTable';
 import { DetailCard } from '@/components/common/DetailCard';
 import { EmptyState } from '@/components/common/EmptyState';
 import { PageHeader } from '@/components/common/PageHeader';
+import { databaseEvents, queryEvents } from './annotations/scopes';
+import { FilterAnnotations } from '@/components/charts/TimelineAnnotations';
+import { PageAnnotations } from './annotations/PageAnnotations';
 import { ClusterQueryTimeChart } from '@/components/queries/ClusterQueryTimeChart';
 import { useStatementColumns } from '@/components/queries/statementColumns';
 import { useAsOf, useTimeRange } from '@/contexts/TimeRangeContext';
@@ -94,7 +97,7 @@ export default function OverviewPage() {
   const xidUsed = vacuum ? vacuum.max_frozen_xid_age / XID_LIMIT : null;
 
   return (
-    <>
+    <PageAnnotations tier="activity" kinds={queryEvents} compact>
       <PageHeader title={t('overview.title')} />
 
       <CardStack>
@@ -177,17 +180,19 @@ export default function OverviewPage() {
         </DetailCard>
 
         <DetailCard title={t('overview.cards.waitEvents', { window: rangeLabel })} help={t('overview.help.waitEvents')}>
-          <Compared current={series?.wait_events_series ?? []} previous={seriesWas?.wait_events_series}>
-            {(buckets) => (
-              <WaitEventsChart series={buckets} windowMinutes={params.minutes} isLoading={seriesQ.isLoading} />
-            )}
-          </Compared>
+          <FilterAnnotations kinds={databaseEvents}>
+            <Compared current={series?.wait_events_series ?? []} previous={seriesWas?.wait_events_series}>
+              {(buckets) => (
+                <WaitEventsChart series={buckets} windowMinutes={params.minutes} isLoading={seriesQ.isLoading} />
+              )}
+            </Compared>
+          </FilterAnnotations>
         </DetailCard>
 
         <TopQueriesCard targetId={targetId} window={rangeLabel} range={params} compareUntil={compareUntil} />
         <OpenAlarmsCard targetId={targetId} />
       </CardStack>
-    </>
+    </PageAnnotations>
   );
 }
 

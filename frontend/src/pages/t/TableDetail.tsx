@@ -1,3 +1,5 @@
+import { annotationScope, databaseEvents } from './annotations/scopes';
+import { PageAnnotations } from './annotations/PageAnnotations';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { Trans, useTranslation } from 'react-i18next';
@@ -138,7 +140,7 @@ function TableDetailView({
   }, [hash]);
 
   return (
-    <>
+    <PageAnnotations tier="full" compact kinds={databaseEvents} scopes={["server-settings", annotationScope("table", database, schema_name, relation)]}>
       <PageHeader
         title={
           <span>
@@ -245,7 +247,7 @@ function TableDetailView({
         />
         {d.table_comment && <p className="text-secondary mb-0">{d.table_comment}</p>}
       </CardStack>
-    </>
+    </PageAnnotations>
   );
 }
 

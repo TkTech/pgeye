@@ -1,3 +1,5 @@
+import { annotationScope, databaseEvents } from './annotations/scopes';
+import { PageAnnotations } from './annotations/PageAnnotations';
 import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -135,7 +137,7 @@ function IndexDetailView({
   )}/${encodeURIComponent(relation)}`;
 
   return (
-    <>
+    <PageAnnotations tier="full" compact kinds={databaseEvents} scopes={["server-settings", annotationScope("index", database, schema_name, relation, index_name), annotationScope("maintenance", database, schema_name, relation)]}>
       <PageHeader
         title={
           <span>
@@ -248,7 +250,7 @@ function IndexDetailView({
           </DetailCard>
         </div>
       </div>
-    </>
+    </PageAnnotations>
   );
 }
 

@@ -3,11 +3,24 @@ import { useTranslation } from 'react-i18next';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 
+import { ChartAnnotationContext, positionAnnotations, RANGE_LANE_HEIGHT, type ChartAnnotation, type AnnotationViewport } from './annotations';
+import { ChartNotches } from './ChartNotches';
 import { useTimeRangeZoom } from '@/contexts/TimeRangeContext';
 import { chartColor } from '@/lib/chartColor';
 import { useTheme } from '@/lib/theme';
 import { Spinner } from '@/components/common/Spinner';
 import { ComparePaneContext } from './comparison';
+
+const daySeconds = 86_400;
+// uPlot selects a tick format by interval and appends date context at year and day boundaries.
+const timeAxisLabels: uPlot.Axis.TimeValuesConfig = [
+  [365 * daySeconds, '{YYYY}'],
+  [28 * daySeconds, '{MMM}', '\n{YYYY}'],
+  [daySeconds, '{M}/{D}', '\n{YYYY}'],
+  [60, '{HH}:{mm}', '\n{M}/{D}/{YY}', null, '\n{M}/{D}'],
+  [1, '{HH}:{mm}:{ss}', '\n{M}/{D}/{YY}', null, '\n{M}/{D}'],
+  [0, '{HH}:{mm}:{ss}.{fff}', '\n{M}/{D}/{YY}', null, '\n{M}/{D}'],
+];
 
 export interface SeriesDef {
   dataKey: string;
@@ -34,6 +47,7 @@ interface Props {
   xFormatter?: (v: unknown) => string;
   tooltipFormatter?: ((n: number) => string) | undefined;
   bands?: PhaseBand[];
+  annotations?: readonly ChartAnnotation[];
   showMissingData?: boolean;
   stacked?: boolean | undefined;
   totalKey?: string;
@@ -103,6 +117,7 @@ export function TimeSeries({
   xFormatter,
   tooltipFormatter,
   bands,
+  annotations,
   showMissingData = true,
   stacked = false,
   totalKey,
@@ -113,7 +128,7 @@ export function TimeSeries({
   const zoom = useTimeRangeZoom();
   const zoomable = zoom !== null;
   const pane = useContext(ComparePaneContext);
-  const syncKey = pane?.syncKey;
+  const comparing = pane !== null;
   const zoomShiftMs = pane?.zoomShiftMs ?? 0;
   const peerLo = pane?.peerExtent?.[0];
   const peerHi = pane?.peerExtent?.[1];
@@ -196,6 +211,27 @@ export function TimeSeries({
   const boundsRef = useRef(barBounds);
   const stackMaxRef = useRef(extentHi);
   const totalsRef = useRef(tooltipTotals);
+  const inherited = useContext(ChartAnnotationContext);
+  const events = annotations ?? inherited[pane?.period ?? 'current'];
+  const annotationLane = annotations !== undefined || inherited.enabled;
+  const [viewport, setViewport] = useState<AnnotationViewport | null>(null);
+  const annotationLayout = useMemo(() => viewport && positionAnnotations(events, viewport), [events, viewport]);
+  const rangeLanes = annotationLayout?.ranges.reduce((n, marker) => Math.max(n, (marker.lane ?? 0) + 1), 0) ?? 0;
+  const rangeStripHeight = rangeLanes * RANGE_LANE_HEIGHT;
+  const axisExtra = useRef(0);
+  const measureAnnotations = useEffectEvent((plot: uPlot) => {
+    const parent = plot.over.parentElement;
+    const { min, max } = plot.scales.x ?? {};
+    if (!parent || !events.length || min == null || max == null || !Number.isFinite(min) || !Number.isFinite(max)) return;
+    const { offsetLeft: left, offsetTop: top, clientWidth: width, clientHeight: height } = plot.over;
+    setViewport(old => old && old.parent === parent && old.left === left && old.top === top
+      && old.width === width && old.height === height && old.min === min * 1000 && old.max === max * 1000 ? old
+      : { parent, left, top, width, height, min: min * 1000, max: max * 1000 });
+  });
+  const hasAnnotations = events.length > 0;
+  useEffect(() => {
+    if (hasAnnotations && plotRef.current) measureAnnotations(plotRef.current);
+  }, [hasAnnotations]);
   const bandsRef = useRef<PhaseBand[]>(bands ?? []);
   const isolatedRef = useRef(isolated);
   const tooltipFmtRef = useRef(tooltipFormatter);
@@ -242,16 +278,16 @@ export function TimeSeries({
     return {
       width: 100,
       height,
-      padding: [8, 8, 0, 0],
+      padding: [annotationLane ? 24 : 8, 8, 0, 0],
       legend: { show: false },
       focus: { alpha: 0.25 },
       cursor: {
         drag: { x: zoomable, y: false, setScale: false },
-        ...(syncKey && { sync: {
-            key: syncKey,
-            scales: [null, null],
-            filters: { pub: (type) => type === 'mousemove' || type === 'mouseleave' },
-          } }),
+        sync: {
+          key: 'pgeye-page-time',
+          scales: ['cursorTime', null],
+          filters: { pub: (type) => type === 'mousemove' || type === 'mouseleave' },
+        },
         points: { show: !stacked, size: 5 },
         focus: { prox: stacked ? -1 : 30 },
       },
@@ -306,7 +342,7 @@ export function TimeSeries({
             const container = containerRef.current;
             if (!tt || !container) return;
             const { left, top, idx } = u.cursor;
-            if (left == null || left < 0 || top == null || top < 0 || idx == null) {
+            if (!u.over.matches(':hover') || left == null || left < 0 || top == null || top < 0 || idx == null) {
               tt.style.display = 'none';
               return;
             }
@@ -368,6 +404,11 @@ export function TimeSeries({
         ],
       },
       scales: {
+        // Sync on the current period's clock while each pane displays its own timestamps.
+        cursorTime: {
+          from: 'x',
+          range: (_u, min, max) => [min + zoomShiftMs / 1000, max + zoomShiftMs / 1000],
+        },
         x: {
           time: true,
           ...(stacked && { range: (u, min, max) => {
@@ -379,7 +420,7 @@ export function TimeSeries({
         },
         ...(stacked && { y: { range: (_u: uPlot, _min: number, max: number) =>
           uPlot.rangeNum(0, Math.max(1, max, stackMaxRef.current, peerRef.current?.[1] ?? 0), 0.08, true) } }),
-        ...(!stacked && syncKey && { y: { range: (_u: uPlot, min: number | null, max: number | null) => {
+        ...(!stacked && comparing && { y: { range: (_u: uPlot, min: number | null, max: number | null) => {
           const lo = Math.min(min ?? Infinity, peerRef.current?.[0] ?? Infinity);
           const hi = Math.max(max ?? -Infinity, peerRef.current?.[1] ?? -Infinity);
           return Number.isFinite(lo) && Number.isFinite(hi) ? uPlot.rangeNum(lo, hi, 0.1, true) : [0, 1];
@@ -388,6 +429,9 @@ export function TimeSeries({
       tzDate: (ts) => uPlot.tzDate(new Date(ts * 1000), 'Etc/UTC'),
       axes: [
         {
+          values: timeAxisLabels,
+          gap: 5,
+          size: () => 50 + axisExtra.current,
           stroke: axisColor,
           grid: { show: false },
           ticks: { show: false },
@@ -428,25 +472,35 @@ export function TimeSeries({
         }),
       ],
     };
-  }, [allSeries, height, theme, stacked, zoomable, syncKey, t]);
+  }, [allSeries, height, theme, stacked, zoomable, comparing, zoomShiftMs, annotationLane, t]);
 
   const initialData = useEffectEvent(() => plotData);
+  const resizePlot = useEffectEvent((plot: uPlot, width: number) => {
+    axisExtra.current = rangeStripHeight;
+    const axis = plot.axes[0];
+    if (axis) axis.gap = 5 + rangeStripHeight;
+    plot.setSize({ width, height: height + rangeStripHeight });
+  });
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const plot = new uPlot(opts, initialData(), el);
+    const plot = new uPlot({ ...opts, hooks: { ...opts.hooks, draw: [(chart) => measureAnnotations(chart)] } }, initialData(), el);
     plotRef.current = plot;
     const ro = new ResizeObserver(([entry]) => {
-      if (entry) plot.setSize({ width: entry.contentRect.width, height });
+      if (entry) resizePlot(plot, entry.contentRect.width);
     });
     ro.observe(el);
-    plot.setSize({ width: el.clientWidth, height });
+    resizePlot(plot, el.clientWidth);
     return () => {
       ro.disconnect();
       plot.destroy();
       plotRef.current = null;
     };
-  }, [opts, height]);
+  }, [opts]);
+
+  useEffect(() => {
+    if (plotRef.current && containerRef.current) resizePlot(plotRef.current, containerRef.current.clientWidth);
+  }, [rangeStripHeight]);
 
   useEffect(() => {
     const plot = plotRef.current;
@@ -554,6 +608,7 @@ export function TimeSeries({
             boxShadow: '0 2px 6px rgba(0,0,0,0.08)',
           }}
         />
+        {viewport && annotationLayout && !showLoadingOverlay && <ChartNotches layout={annotationLayout} viewport={viewport} />}
         {showLoadingOverlay ? (
           <div
             style={{

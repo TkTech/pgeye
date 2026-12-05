@@ -220,7 +220,7 @@ def lsn(position: int) -> str:
     return f"{position >> 32:X}/{position & 0xFFFFFFFF:08X}"
 
 
-def add_catalog(batch: IngestEnvelope, stamp: int) -> None:
+def add_catalog(batch: IngestEnvelope, stamp: int, *, baseline: bool = False) -> None:
     """Seed the server, relation and index definitions used by the Storefront workload."""
     batch.server_info.server_version = "18.2"
     batch.server_info.server_version_num = 180002
@@ -232,6 +232,8 @@ def add_catalog(batch: IngestEnvelope, stamp: int) -> None:
     batch.extensions.add(database=DB, name="pg_stat_statements", schema="public", version="1.12")
     batch.settings.sampled_at_unix_micros = stamp
     for name, value, unit, boot, category, vartype in SETTINGS:
+        if baseline and name in {"work_mem", "random_page_cost"}:
+            value = boot
         session = name in SESSION_SETTINGS
         batch.settings.settings.add(
             name=name,
@@ -243,7 +245,11 @@ def add_catalog(batch: IngestEnvelope, stamp: int) -> None:
             category=category,
             vartype=vartype,
         )
-    statements = (*QUERIES, ("orders", UPDATE_ORDER_SQL))
+    statements = (
+        *QUERIES,
+        ("orders", UPDATE_ORDER_SQL),
+        ("orders", "SELECT count(*) FROM public.orders WHERE status = $1"),
+    )
     for fingerprint, (table, sql) in enumerate(statements, 1):
         entry = batch.statement_dictionary.add(fingerprint=fingerprint, normalized_text=sql)
         entry.tables.add(schema="public", relation=table, is_write=not sql.startswith("SELECT"))
@@ -280,6 +286,8 @@ def add_catalog(batch: IngestEnvelope, stamp: int) -> None:
                 has_correlation=True,
             )
         for _, name, columns, unique, *_ in (ix for ix in INDEXES if ix[0] == table):
+            if baseline and name == "orders_status_idx":
+                continue
             schema.indexes.add(
                 index_name=name,
                 columns=columns,
@@ -368,6 +376,8 @@ def add_tables(
     """Derive table activity, index usage and storage from the same workload counters."""
     scans: Counter[CounterKey] = Counter()
     for table, name, *_ in INDEXES:
+        if minute < 1422 and name == "orders_status_idx":
+            continue
         scans[table] += totals[name, "scan"]
         scans[table, "read"] += totals[name, "read"]
         scans[table, "hit"] += totals[name, "hit"]
@@ -417,6 +427,8 @@ def add_tables(
         heap = (live + dead) * (240 + i * 40)
         index_bytes = 0
         for _, name, _, unique, width, *_ in (ix for ix in INDEXES if ix[0] == table):
+            if minute < 1422 and name == "orders_status_idx":
+                continue
             size = live * width // 8192 * 8192
             index_bytes += size
             batch.index_sizes.add(
@@ -722,6 +734,8 @@ def populate(target: Target, end: datetime) -> None:
     """Replay the demo workload with finer samples near the end of the time range."""
     totals: Counter[CounterKey] = Counter({"xid": 812_440_000})
     execution_ms: dict[int, float] = {}
+    statement_baselines: dict[tuple[int, str], float | int] = {}
+    reset_minute = 1410
     previous = -1
     for minute in [*range(0, FINE_FROM, 5), *range(FINE_FROM, 1441)]:
         at = end - timedelta(minutes=1440 - minute)
@@ -733,6 +747,37 @@ def populate(target: Target, end: datetime) -> None:
         )
         previous = minute
         calls = add_statements(batch, stamp, totals, execution_ms, volume, rush)
+        if minute >= reset_minute:
+            reset_at = micros(stamp, reset_minute - minute - 0.5)
+            batch.statements_info.sampled_at_unix_micros = stamp
+            batch.statements_info.stats_reset_unix_micros = reset_at
+            for sample in batch.statements:
+                sample.stats_reset_unix_micros = reset_at
+                for field in (
+                    "calls",
+                    "total_exec_time_ms",
+                    "rows",
+                    "shared_blks_read",
+                    "shared_blks_hit",
+                    "blk_read_time_ms",
+                ):
+                    value = getattr(sample, field)
+                    baseline = statement_baselines.setdefault((sample.fingerprint, field), value)
+                    setattr(sample, field, value - baseline)
+        demo_calls = (
+            10_000 - 5 * (reset_minute - 1 - minute)
+            if minute < reset_minute
+            else 50 + 30 * (minute - reset_minute)
+        )
+        batch.statements.add(
+            sampled_at_unix_micros=stamp,
+            database=DB,
+            username="shop",
+            fingerprint=UPDATE_ORDER + 1,
+            calls=demo_calls,
+            total_exec_time_ms=demo_calls * 3,
+            stats_reset_unix_micros=batch.statements_info.stats_reset_unix_micros,
+        )
         totals["xid"] += calls[2] + calls[6] + calls[UPDATE_ORDER]
         if minute < CHAIN_FROM:
             totals["xid", "chain"] = totals["xid"]
@@ -793,8 +838,12 @@ def populate(target: Target, end: datetime) -> None:
                 heap_blks_vacuumed=progress * 52,
                 num_dead_tuples=progress * 76,
             )
-        if minute == 1440:
-            add_catalog(batch, stamp)
+        else:
+            batch.empty_reads.add(
+                source="vacuum_progress", database=DB, sampled_at_unix_micros=stamp
+            )
+        if minute in (1418, 1422, 1440):
+            add_catalog(batch, stamp, baseline=minute == 1418)
         _persist_envelope(target.pk, batch, at)
 
 
@@ -864,7 +913,8 @@ class Command(BaseCommand):
             os.replace(tmp.name, password_file)
         transaction.on_commit(
             lambda: self.stdout.write(
-                f"Storefront demo: {EMAIL}\nPassword: {password}\n"
+                f"Sign in to the Storefront demo as {EMAIL}\nPassword: {password}\n"
+                "If you are signed in to another account, open the link in a private window.\n"
                 f"http://localhost:5173/app/t/{target.pk}/queries"
             )
         )

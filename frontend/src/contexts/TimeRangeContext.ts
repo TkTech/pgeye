@@ -31,13 +31,18 @@ export function useTimeRangeControl() {
 }
 
 export function useTimeRange(tier: MetricTier) {
-  const { selection, now, setScope } = useTimeRangeContext();
+  const { setScope } = useTimeRangeContext();
 
   useEffect(() => {
     setScope(tier);
     return () => setScope(null);
   }, [tier, setScope]);
 
+  return useTimeWindows(tier);
+}
+
+export function useTimeWindows(tier: MetricTier) {
+  const { selection, now } = useTimeRangeContext();
   const params = useMemo(() => windowParams(selection.range, tier), [selection.range, tier]);
   const compare = useMemo(() => compareWindow(selection, now, tier), [selection, now, tier]);
   const comparing = compare !== null;
