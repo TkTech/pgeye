@@ -40,17 +40,13 @@ def test_counter_events_and_recovery(target: Target) -> None:
             )
         _persist_envelope(target.pk, envelope, at)
         _persist_envelope(target.pk, envelope, at)
-    events = Annotation.objects.filter(target=target)
-    assert list(events.filter(kind="stats_reset").values_list("at", flat=True)) == [reset]
-    assert set(events.filter(kind="query_gap").values_list("payload__object_name", flat=True)) == {
-        "17",
-        "23",
-    }
-    reset_event = events.get(kind="stats_reset")
-    assert (reset_event.priority, reset_event.scopes) == ("high", ["statement-counters"])
-    gap = events.get(kind="query_gap", payload__object_name="17")
-    assert gap.scopes == ["database/app", "query/17", "query/app/17"]
-    assert gap.priority == "high"
+    event = Annotation.objects.get(target=target)
+    assert (event.kind, event.at, event.priority, event.scopes) == (
+        "stats_reset",
+        reset,
+        "high",
+        ["statement-counters"],
+    )
     rows = _fetch_statement_series(
         str(target.pk), 17, start, start + dt.timedelta(minutes=6), 60, hourly=False
     )
@@ -58,7 +54,9 @@ def test_counter_events_and_recovery(target: Target) -> None:
 
 
 @pytest.mark.parametrize("source", ["statements", "info", "both"])
-def test_first_future_reset_marker_is_one_gap(target: Target, source: str) -> None:
+def test_first_future_reset_marker_skips_interval_without_annotation(
+    target: Target, source: str
+) -> None:
     """Skip the uncertain interval, then resume deltas without repeating the marker."""
     from apps.collection.api.statements import _fetch_statement_series
 
@@ -84,13 +82,7 @@ def test_first_future_reset_marker_is_one_gap(target: Target, source: str) -> No
         _persist_envelope(target.pk, batch, at)
         _persist_envelope(target.pk, batch, at)
 
-    event = Annotation.objects.get(target=target)
-    assert (event.kind, event.scopes, event.at) == (
-        "query_gap",
-        ["statement-counters"],
-        start + dt.timedelta(minutes=1),
-    )
-    assert event.payload["reported_at"] == reported.isoformat()
+    assert not Annotation.objects.filter(target=target).exists()
     if source != "info":
         rows = _fetch_statement_series(
             str(target.pk), 17, start, start + dt.timedelta(minutes=3), 60, hourly=False
@@ -98,7 +90,7 @@ def test_first_future_reset_marker_is_one_gap(target: Target, source: str) -> No
         assert [row["calls"] for row in rows] == [None, None, 10]
 
 
-def test_later_statement_evidence_confirms_a_shared_gap(target: Target) -> None:
+def test_later_statement_evidence_publishes_confirmed_reset(target: Target) -> None:
     """A statement with a prior marker can confirm an ambiguous cluster-wide observation."""
     start = timezone.now().replace(microsecond=0) - dt.timedelta(minutes=10)
     reported = start + dt.timedelta(minutes=5)
@@ -121,7 +113,7 @@ def test_later_statement_evidence_confirms_a_shared_gap(target: Target) -> None:
         )
         _persist_envelope(target.pk, batch, at)
         if minute == 1:
-            assert Annotation.objects.get(target=target).kind == "query_gap"
+            assert not Annotation.objects.filter(target=target).exists()
     event = Annotation.objects.get(target=target)
     assert event.kind == "stats_reset"
     assert event.payload["reported_at"] == reported.isoformat()

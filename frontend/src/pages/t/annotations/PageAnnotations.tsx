@@ -1,21 +1,10 @@
 import type { TFunction } from 'i18next';
-import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { TimelineAnnotations, type AnnotationFeedProps, type AnnotationPresentation, type AnnotationSubject } from '@/components/charts/TimelineAnnotations';
 import { fmtSampleTime } from '@/lib/format';
 import { RelationSubject, VacuumSubject } from './RelationSubject';
 import { SettingsChanges, type SettingChange } from './SettingsChanges';
 import { annotationSearch } from './links';
-
-function QuerySubject({ item, targetId, range }: AnnotationSubject) {
-  const { database, object_name } = item.payload;
-  const { t } = useTranslation();
-  if (typeof object_name !== 'string' || !object_name) return <div>{t('timeline.server')}</div>;
-  const search = new URLSearchParams(annotationSearch(range));
-  if (typeof database === 'string') search.set('db', database);
-  return <div><Link to={`/t/${targetId}/queries/${encodeURIComponent(object_name)}?${search}`}>{object_name}</Link>
-    {typeof database === 'string' && <span className="text-secondary"> · {database}</span>}</div>;
-}
 
 type Presenter = (props: AnnotationSubject, t: TFunction) => AnnotationPresentation;
 
@@ -36,7 +25,6 @@ const presenters = new Map<string, Presenter>([
     detail: <VacuumSubject {...props} />,
   })],
   ['stats_reset', (_, t) => ({ label: t('timeline.reset'), detail: t('timeline.server'), note: t('timeline.partial') })],
-  ['query_gap', (props, t) => ({ label: t('timeline.gap'), detail: <QuerySubject {...props} />, note: t('timeline.partial') })],
 ]);
 
 export function PageAnnotations(props: AnnotationFeedProps) {

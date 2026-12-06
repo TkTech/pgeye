@@ -68,7 +68,7 @@ from .models import CollectorRead, IngestBatch, MonitoringSnapshot, display_labe
 from .proto import pgeye_pb2
 from .relations import TableCounters, analyze_changes, index_changes
 from .settings import store_settings
-from .statements import MarkerChange, marker_change, observe_info_marker, query_gap
+from .statements import MarkerChange, marker_change, observe_info_marker
 from .vacuums import VacuumObservations
 
 if TYPE_CHECKING:
@@ -1055,13 +1055,13 @@ def _persist_cursor_deltas(
                 or vals[0] < last_vals[0]
                 or change is not None
             )
-            if reset and isinstance(d, StatementCounters) and not fresh:
-                if change is not None:
-                    prior = marker_changes.get(change.reported)
-                    if prior is None or (change.confirmed and not prior.confirmed):
-                        marker_changes[change.reported] = change
-                elif vals[0] < last_vals[0] and epoch == cur.source_epoch:
-                    events.append(query_gap(target_id, d.database, d.fingerprint, last_at, at))
+            if (
+                change is not None
+                and change.confirmed
+                and not fresh
+                and isinstance(d, StatementCounters)
+            ):
+                marker_changes.setdefault(change.reported, change)
             diffs = tuple(
                 0 if reset else max(v - lv, 0) for v, lv in zip(vals, last_vals, strict=True)
             )
