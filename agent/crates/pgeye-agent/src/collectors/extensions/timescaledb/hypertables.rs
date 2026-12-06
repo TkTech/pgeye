@@ -60,7 +60,7 @@ impl Collector for HypertableStatsCollector {
                           ds.toast_bytes, ds.total_bytes
                    FROM hypers h
                    CROSS JOIN LATERAL hypertable_detailed_size(
-                     format('%I.%I', h.schema, h.hypertable)::regclass
+                     to_regclass(format('%I.%I', h.schema, h.hypertable))
                    ) ds
                  ),
                  chunk_counts AS (
@@ -87,7 +87,7 @@ impl Collector for HypertableStatsCollector {
                    SELECT h.htid,
                           EXISTS(
                             SELECT 1 FROM _timescaledb_catalog.compression_settings cset
-                            WHERE cset.relid = format('%I.%I', h.schema, h.hypertable)::regclass
+                            WHERE cset.relid = to_regclass(format('%I.%I', h.schema, h.hypertable))
                           ) AS compression_enabled,
                           COALESCE(SUM(
                               cs.uncompressed_heap_size

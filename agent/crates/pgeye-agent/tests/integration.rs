@@ -172,7 +172,7 @@ async fn compressed_chunk_bytes_fold_into_the_visible_chunk() {
                        s.after_compression_total_bytes AS c_total
                 FROM timescaledb_information.hypertables h,
                      LATERAL chunk_compression_stats(
-                         format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass
+                         to_regclass(format('%I.%I', h.hypertable_schema, h.hypertable_name))
                      ) s
                 WHERE s.after_compression_total_bytes IS NOT NULL
              )

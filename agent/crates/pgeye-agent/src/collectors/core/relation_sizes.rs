@@ -32,7 +32,7 @@ impl Collector for RelationSizesCollector {
                            s.after_compression_index_bytes AS c_indexes
                     FROM timescaledb_information.hypertables h,
                          LATERAL chunk_compression_stats(
-                             format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass
+                             to_regclass(format('%I.%I', h.hypertable_schema, h.hypertable_name))
                          ) s
                     WHERE s.after_compression_total_bytes IS NOT NULL
                  )"
