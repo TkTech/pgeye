@@ -515,7 +515,7 @@ class DatabaseSizeSnapshot(_message.Message):
     def __init__(self, sampled_at_unix_micros: _Optional[int] = ..., database: _Optional[str] = ..., size_bytes: _Optional[int] = ...) -> None: ...
 
 class RelationSizeSnapshot(_message.Message):
-    __slots__ = ("sampled_at_unix_micros", "database", "schema", "relation", "total_bytes", "heap_bytes", "toast_bytes", "indexes_bytes", "parent_schema", "parent_relation")
+    __slots__ = ("sampled_at_unix_micros", "database", "schema", "relation", "total_bytes", "heap_bytes", "toast_bytes", "indexes_bytes", "catalog_tuples", "catalog_pages", "all_visible_pages", "parent_schema", "parent_relation")
     SAMPLED_AT_UNIX_MICROS_FIELD_NUMBER: _ClassVar[int]
     DATABASE_FIELD_NUMBER: _ClassVar[int]
     SCHEMA_FIELD_NUMBER: _ClassVar[int]
@@ -524,6 +524,9 @@ class RelationSizeSnapshot(_message.Message):
     HEAP_BYTES_FIELD_NUMBER: _ClassVar[int]
     TOAST_BYTES_FIELD_NUMBER: _ClassVar[int]
     INDEXES_BYTES_FIELD_NUMBER: _ClassVar[int]
+    CATALOG_TUPLES_FIELD_NUMBER: _ClassVar[int]
+    CATALOG_PAGES_FIELD_NUMBER: _ClassVar[int]
+    ALL_VISIBLE_PAGES_FIELD_NUMBER: _ClassVar[int]
     PARENT_SCHEMA_FIELD_NUMBER: _ClassVar[int]
     PARENT_RELATION_FIELD_NUMBER: _ClassVar[int]
     sampled_at_unix_micros: int
@@ -534,9 +537,12 @@ class RelationSizeSnapshot(_message.Message):
     heap_bytes: int
     toast_bytes: int
     indexes_bytes: int
+    catalog_tuples: float
+    catalog_pages: int
+    all_visible_pages: int
     parent_schema: str
     parent_relation: str
-    def __init__(self, sampled_at_unix_micros: _Optional[int] = ..., database: _Optional[str] = ..., schema: _Optional[str] = ..., relation: _Optional[str] = ..., total_bytes: _Optional[int] = ..., heap_bytes: _Optional[int] = ..., toast_bytes: _Optional[int] = ..., indexes_bytes: _Optional[int] = ..., parent_schema: _Optional[str] = ..., parent_relation: _Optional[str] = ...) -> None: ...
+    def __init__(self, sampled_at_unix_micros: _Optional[int] = ..., database: _Optional[str] = ..., schema: _Optional[str] = ..., relation: _Optional[str] = ..., total_bytes: _Optional[int] = ..., heap_bytes: _Optional[int] = ..., toast_bytes: _Optional[int] = ..., indexes_bytes: _Optional[int] = ..., catalog_tuples: _Optional[float] = ..., catalog_pages: _Optional[int] = ..., all_visible_pages: _Optional[int] = ..., parent_schema: _Optional[str] = ..., parent_relation: _Optional[str] = ...) -> None: ...
 
 class IndexSizeSnapshot(_message.Message):
     __slots__ = ("build_in_progress", "sampled_at_unix_micros", "database", "schema", "relation", "index_name", "size_bytes", "is_unique", "is_primary", "is_valid", "parent_schema", "parent_relation", "parent_index_name")
@@ -569,23 +575,25 @@ class IndexSizeSnapshot(_message.Message):
     def __init__(self, build_in_progress: _Optional[bool] = ..., sampled_at_unix_micros: _Optional[int] = ..., database: _Optional[str] = ..., schema: _Optional[str] = ..., relation: _Optional[str] = ..., index_name: _Optional[str] = ..., size_bytes: _Optional[int] = ..., is_unique: _Optional[bool] = ..., is_primary: _Optional[bool] = ..., is_valid: _Optional[bool] = ..., parent_schema: _Optional[str] = ..., parent_relation: _Optional[str] = ..., parent_index_name: _Optional[str] = ...) -> None: ...
 
 class TableColumn(_message.Message):
-    __slots__ = ("ordinal", "name", "data_type", "nullable", "default_expr", "comment")
+    __slots__ = ("ordinal", "name", "data_type", "nullable", "default_expr", "comment", "not_null_unvalidated")
     ORDINAL_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     DATA_TYPE_FIELD_NUMBER: _ClassVar[int]
     NULLABLE_FIELD_NUMBER: _ClassVar[int]
     DEFAULT_EXPR_FIELD_NUMBER: _ClassVar[int]
     COMMENT_FIELD_NUMBER: _ClassVar[int]
+    NOT_NULL_UNVALIDATED_FIELD_NUMBER: _ClassVar[int]
     ordinal: int
     name: str
     data_type: str
     nullable: bool
     default_expr: str
     comment: str
-    def __init__(self, ordinal: _Optional[int] = ..., name: _Optional[str] = ..., data_type: _Optional[str] = ..., nullable: _Optional[bool] = ..., default_expr: _Optional[str] = ..., comment: _Optional[str] = ...) -> None: ...
+    not_null_unvalidated: bool
+    def __init__(self, ordinal: _Optional[int] = ..., name: _Optional[str] = ..., data_type: _Optional[str] = ..., nullable: _Optional[bool] = ..., default_expr: _Optional[str] = ..., comment: _Optional[str] = ..., not_null_unvalidated: _Optional[bool] = ...) -> None: ...
 
 class TableIndexDef(_message.Message):
-    __slots__ = ("index_name", "definition", "is_unique", "is_primary", "is_valid", "method", "columns", "key_columns", "is_exclusion")
+    __slots__ = ("index_name", "definition", "is_unique", "is_primary", "is_valid", "method", "columns", "key_columns", "is_exclusion", "is_immediate")
     INDEX_NAME_FIELD_NUMBER: _ClassVar[int]
     DEFINITION_FIELD_NUMBER: _ClassVar[int]
     IS_UNIQUE_FIELD_NUMBER: _ClassVar[int]
@@ -595,6 +603,7 @@ class TableIndexDef(_message.Message):
     COLUMNS_FIELD_NUMBER: _ClassVar[int]
     KEY_COLUMNS_FIELD_NUMBER: _ClassVar[int]
     IS_EXCLUSION_FIELD_NUMBER: _ClassVar[int]
+    IS_IMMEDIATE_FIELD_NUMBER: _ClassVar[int]
     index_name: str
     definition: str
     is_unique: bool
@@ -604,7 +613,8 @@ class TableIndexDef(_message.Message):
     columns: _containers.RepeatedScalarFieldContainer[str]
     key_columns: _containers.RepeatedScalarFieldContainer[str]
     is_exclusion: bool
-    def __init__(self, index_name: _Optional[str] = ..., definition: _Optional[str] = ..., is_unique: _Optional[bool] = ..., is_primary: _Optional[bool] = ..., is_valid: _Optional[bool] = ..., method: _Optional[str] = ..., columns: _Optional[_Iterable[str]] = ..., key_columns: _Optional[_Iterable[str]] = ..., is_exclusion: _Optional[bool] = ...) -> None: ...
+    is_immediate: bool
+    def __init__(self, index_name: _Optional[str] = ..., definition: _Optional[str] = ..., is_unique: _Optional[bool] = ..., is_primary: _Optional[bool] = ..., is_valid: _Optional[bool] = ..., method: _Optional[str] = ..., columns: _Optional[_Iterable[str]] = ..., key_columns: _Optional[_Iterable[str]] = ..., is_exclusion: _Optional[bool] = ..., is_immediate: _Optional[bool] = ...) -> None: ...
 
 class TablePartitionChild(_message.Message):
     __slots__ = ("schema", "relation", "bounds")
@@ -669,18 +679,22 @@ class RelationSchemaSnapshot(_message.Message):
     def __init__(self, sampled_at_unix_micros: _Optional[int] = ..., database: _Optional[str] = ..., schema: _Optional[str] = ..., relation: _Optional[str] = ..., table_comment: _Optional[str] = ..., is_partitioned: _Optional[bool] = ..., partition_strategy: _Optional[str] = ..., partition_key: _Optional[_Iterable[str]] = ..., partition_of_schema: _Optional[str] = ..., partition_of_relation: _Optional[str] = ..., partition_bounds: _Optional[str] = ..., columns: _Optional[_Iterable[_Union[TableColumn, _Mapping]]] = ..., indexes: _Optional[_Iterable[_Union[TableIndexDef, _Mapping]]] = ..., partitions: _Optional[_Iterable[_Union[TablePartitionChild, _Mapping]]] = ..., foreign_keys: _Optional[_Iterable[_Union[ForeignKeyDef, _Mapping]]] = ..., frozen_xid_age: _Optional[int] = ..., autovacuum_vacuum_threshold: _Optional[int] = ..., autovacuum_vacuum_scale_factor: _Optional[float] = ..., autovacuum_analyze_threshold: _Optional[int] = ..., autovacuum_analyze_scale_factor: _Optional[float] = ..., autovacuum_freeze_max_age: _Optional[int] = ..., autovacuum_vacuum_max_threshold: _Optional[int] = ..., autovacuum_enabled: _Optional[bool] = ..., is_hypertable: _Optional[bool] = ...) -> None: ...
 
 class ForeignKeyDef(_message.Message):
-    __slots__ = ("name", "columns", "ref_schema", "ref_relation", "inherited")
+    __slots__ = ("name", "columns", "ref_schema", "ref_relation", "inherited", "ref_columns", "not_enforced")
     NAME_FIELD_NUMBER: _ClassVar[int]
     COLUMNS_FIELD_NUMBER: _ClassVar[int]
     REF_SCHEMA_FIELD_NUMBER: _ClassVar[int]
     REF_RELATION_FIELD_NUMBER: _ClassVar[int]
     INHERITED_FIELD_NUMBER: _ClassVar[int]
+    REF_COLUMNS_FIELD_NUMBER: _ClassVar[int]
+    NOT_ENFORCED_FIELD_NUMBER: _ClassVar[int]
     name: str
     columns: _containers.RepeatedScalarFieldContainer[str]
     ref_schema: str
     ref_relation: str
     inherited: bool
-    def __init__(self, name: _Optional[str] = ..., columns: _Optional[_Iterable[str]] = ..., ref_schema: _Optional[str] = ..., ref_relation: _Optional[str] = ..., inherited: _Optional[bool] = ...) -> None: ...
+    ref_columns: _containers.RepeatedScalarFieldContainer[str]
+    not_enforced: bool
+    def __init__(self, name: _Optional[str] = ..., columns: _Optional[_Iterable[str]] = ..., ref_schema: _Optional[str] = ..., ref_relation: _Optional[str] = ..., inherited: _Optional[bool] = ..., ref_columns: _Optional[_Iterable[str]] = ..., not_enforced: _Optional[bool] = ...) -> None: ...
 
 class ColumnStat(_message.Message):
     __slots__ = ("name", "inherited", "null_frac", "avg_width", "n_distinct", "correlation", "has_correlation")

@@ -37,6 +37,17 @@ and much more.
   <img src="apps/marketing/static/marketing/images/screenshot-queries.png" alt="Queries page">
 </picture>
 
+### Query Lab
+
+Explore the plan PostgreSQL chooses for your SQL using the schema and statistics
+from your database. Try a hypothetical index or change a table's row count to see
+how the plan and its estimated cost change.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="apps/marketing/static/marketing/images/screenshot-query-lab-dark.png">
+  <img src="apps/marketing/static/marketing/images/screenshot-query-lab.png" alt="Query Lab shows the Sort step in a plan for recent order items and highlights its ORDER BY clause">
+</picture>
+
 ### Time Range Comparison
 
 Side-by-side comparison of any metric across any two points in time. See

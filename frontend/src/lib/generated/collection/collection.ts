@@ -5,16 +5,20 @@
  * OpenAPI spec version: 1.0.0
  */
 import {
+  useMutation,
   useQuery
 } from '@tanstack/react-query';
 import type {
   DataTag,
   DefinedInitialDataOptions,
   DefinedUseQueryResult,
+  MutationFunction,
   QueryClient,
   QueryFunction,
   QueryKey,
   UndefinedInitialDataOptions,
+  UseMutationOptions,
+  UseMutationResult,
   UseQueryOptions,
   UseQueryResult
 } from '@tanstack/react-query';
@@ -72,6 +76,10 @@ import type {
   LogicalDecodingParams,
   PageStatsRelationRow,
   PageTableRow,
+  PlannerCatalogIn,
+  PlannerCatalogOut,
+  PlannerCompletionsOut,
+  PlannerCompletionsParams,
   PublicationsOut,
   ReplicationOut,
   ReplicationParams,
@@ -6781,6 +6789,193 @@ export function useXminHorizonSeries<TData = Awaited<ReturnType<typeof xminHoriz
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getXminHorizonSeriesQueryOptions(targetId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+export const getPlannerCatalogUrl = (targetId: string,) => {
+
+
+
+
+  return `/api/collection/${encodeURIComponent(String(targetId))}/planner/catalog`
+}
+
+/**
+ * Read the latest planning inputs for named relations in a single target database.
+ * @summary Planner Catalog
+ */
+export const plannerCatalog = async (targetId: string,
+    plannerCatalogIn: PlannerCatalogIn, options?: RequestInit): Promise<PlannerCatalogOut> => {
+
+  return pgeyeFetch<PlannerCatalogOut>(getPlannerCatalogUrl(targetId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(plannerCatalogIn)
+  }
+);}
+
+
+
+
+export const getPlannerCatalogMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof plannerCatalog>>, TError,{targetId: string;data: PlannerCatalogIn}, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof plannerCatalog>>, TError,{targetId: string;data: PlannerCatalogIn}, TContext> => {
+
+const mutationKey = ['plannerCatalog'];
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof plannerCatalog>>, {targetId: string;data: PlannerCatalogIn}> = (props) => {
+          const {targetId,data} = props ?? {};
+
+          return  plannerCatalog(targetId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PlannerCatalogMutationResult = NonNullable<Awaited<ReturnType<typeof plannerCatalog>>>
+    export type PlannerCatalogMutationBody = PlannerCatalogIn
+    export type PlannerCatalogMutationError = unknown
+
+    /**
+ * @summary Planner Catalog
+ */
+export const usePlannerCatalog = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof plannerCatalog>>, TError,{targetId: string;data: PlannerCatalogIn}, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof plannerCatalog>>,
+        TError,
+        {targetId: string;data: PlannerCatalogIn},
+        TContext
+      > => {
+      return useMutation(getPlannerCatalogMutationOptions(options), queryClient);
+    }
+    export const getPlannerCompletionsUrl = (targetId: string,
+    params: PlannerCompletionsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/collection/${encodeURIComponent(String(targetId))}/planner/completions?${stringifiedParams}` : `/api/collection/${encodeURIComponent(String(targetId))}/planner/completions`
+}
+
+/**
+ * Suggest identifiers at the cursor; read column metadata only for an exact table.
+ * @summary Planner Completions
+ */
+export const plannerCompletions = async (targetId: string,
+    params: PlannerCompletionsParams, options?: RequestInit): Promise<PlannerCompletionsOut> => {
+
+  return pgeyeFetch<PlannerCompletionsOut>(getPlannerCompletionsUrl(targetId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getPlannerCompletionsQueryKey = (targetId: string,
+    params?: PlannerCompletionsParams,) => {
+    return [
+    `/api/collection/${targetId}/planner/completions`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getPlannerCompletionsQueryOptions = <TData = Awaited<ReturnType<typeof plannerCompletions>>, TError = unknown>(targetId: string,
+    params: PlannerCompletionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof plannerCompletions>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPlannerCompletionsQueryKey(targetId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof plannerCompletions>>> = ({ signal }) => plannerCompletions(targetId,params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: targetId !== null && targetId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof plannerCompletions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PlannerCompletionsQueryResult = NonNullable<Awaited<ReturnType<typeof plannerCompletions>>>
+export type PlannerCompletionsQueryError = unknown
+
+
+export function usePlannerCompletions<TData = Awaited<ReturnType<typeof plannerCompletions>>, TError = unknown>(
+ targetId: string,
+    params: PlannerCompletionsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof plannerCompletions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof plannerCompletions>>,
+          TError,
+          Awaited<ReturnType<typeof plannerCompletions>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePlannerCompletions<TData = Awaited<ReturnType<typeof plannerCompletions>>, TError = unknown>(
+ targetId: string,
+    params: PlannerCompletionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof plannerCompletions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof plannerCompletions>>,
+          TError,
+          Awaited<ReturnType<typeof plannerCompletions>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePlannerCompletions<TData = Awaited<ReturnType<typeof plannerCompletions>>, TError = unknown>(
+ targetId: string,
+    params: PlannerCompletionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof plannerCompletions>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Planner Completions
+ */
+
+export function usePlannerCompletions<TData = Awaited<ReturnType<typeof plannerCompletions>>, TError = unknown>(
+ targetId: string,
+    params: PlannerCompletionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof plannerCompletions>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPlannerCompletionsQueryOptions(targetId,params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

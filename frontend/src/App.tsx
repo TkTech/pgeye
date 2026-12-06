@@ -38,6 +38,7 @@ const BackendsPage = lazy(() => import('./pages/t/Backends'));
 const LocksPage = lazy(() => import('./pages/t/Locks'));
 const OverviewPage = lazy(() => import('./pages/t/Overview'));
 const AdvisorPage = lazy(() => import('./pages/t/Advisor'));
+const PlannerPage = lazy(() => import('./pages/t/Planner'));
 const QueriesPage = lazy(() => import('./pages/t/Queries'));
 const QueryDetailPage = lazy(() => import('./pages/t/QueryDetail'));
 const TablesPage = lazy(() => import('./pages/t/Tables'));
@@ -165,6 +166,8 @@ const appRoutes: RouteObject[] = [
           { path: '/t/:targetId/backends', element: <BackendsPage /> },
           { path: '/t/:targetId/locks', element: <LocksPage /> },
           { path: '/t/:targetId/overview', element: <OverviewPage /> },
+          { path: '/t/:targetId/planner', element: <PlannerPage /> },
+          { path: '/t/:targetId/queries/:fingerprint/planner', element: <PlannerPage /> },
           { path: '/t/:targetId/queries', element: <QueriesPage /> },
           { path: '/t/:targetId/queries/:fingerprint', element: <QueryDetailPage /> },
           { path: '/t/:targetId/tables', element: <TablesPage /> },

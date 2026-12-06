@@ -20,6 +20,7 @@ for module in (
     "timescale",
     "vacuum",
     "xmin",
+    "planner",
 ):
     import_module(f".{module}", __name__)
 

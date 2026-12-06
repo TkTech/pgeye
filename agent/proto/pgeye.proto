@@ -413,6 +413,11 @@ message RelationSizeSnapshot {
   uint64 toast_bytes = 12;            // pg_relation_size(reltoastrelid) (+toast indexes)
   uint64 indexes_bytes = 13;          // pg_indexes_size (sum of all index sizes)
 
+  // At the last ANALYZE/VACUUM. Presence distinguishes old agents and empty heaps.
+  optional float catalog_tuples = 14;
+  optional int32 catalog_pages = 15;
+  optional int32 all_visible_pages = 16;
+
   // Topmost partition ancestor (see TableSample.parent_*).
   string parent_schema = 20;
   string parent_relation = 21;
@@ -447,6 +452,7 @@ message TableColumn {
   bool   nullable = 4;
   string default_expr = 5;         // pg_get_expr(adbin, adrelid); may be empty
   string comment = 6;
+  bool not_null_unvalidated = 7; // PostgreSQL 18+ allows NOT NULL NOT VALID.
 }
 
 message TableIndexDef {
@@ -461,6 +467,7 @@ message TableIndexDef {
   // expression key; INCLUDE columns are not listed. Added in protocol 8.
   repeated string key_columns = 8;
   bool   is_exclusion = 9;         // pg_index.indisexclusion
+  optional bool is_immediate = 10;  // pg_index.indimmediate; absent on older agents
 }
 
 message TablePartitionChild {
@@ -517,6 +524,8 @@ message ForeignKeyDef {
   string ref_schema = 3;
   string ref_relation = 4;
   bool inherited = 5;
+  repeated string ref_columns = 6;
+  bool not_enforced = 7; // PostgreSQL 18+ NOT ENFORCED foreign key.
 }
 
 // ---------------------------------------------------------------------------

@@ -84,7 +84,16 @@ class SecurityHeadersMiddleware:
     async def __call__(self, request: HttpRequest) -> HttpResponse:
         """Apply response security headers with the policy appropriate to the admin site."""
         response = await self.get_response(request)
-        if request.path.startswith("/admin/"):
+        # WhiteNoise omits CSP on 304 responses. A cached worker needs the same policy.
+        if (
+            request.path == f"{settings.STATIC_URL}spa/pgwhatif/worker.mjs"
+            and response.status_code in (200, 206, 304)
+        ):
+            response.setdefault(
+                "Content-Security-Policy",
+                "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'",
+            )
+        elif request.path.startswith("/admin/"):
             response.setdefault("Content-Security-Policy", _CSP_ADMIN)
         else:
             response.setdefault("Content-Security-Policy", self.csp)

@@ -48,7 +48,7 @@ code {
   padding: .5rem;
   border: 0;
   border-radius: .375rem;
-  background: transparent;
+  background: var(--pg-bg);
   color: var(--pg-text-dim);
   cursor: pointer;
 }

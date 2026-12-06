@@ -20,6 +20,7 @@ VIEWS = (
     ("overview", "overview?last=180", r"of 200 allowed"),
     ("compare", "queries?last=60&cmp=prev", r"customer_id"),
     ("queries", "queries?last=180", r"customer_id"),
+    ("query-lab", "planner?db=storefront", r"Query Lab"),
     ("advisor", "advisor", r"orders_legacy_id_seq"),
     ("backends", "backends?last=180", r"checkout-api"),
     ("locks", "locks?last=1440", r"idle in transaction"),
@@ -30,6 +31,13 @@ VIEWS = (
     ("replication", "replication?last=180", r"standby_west"),
 )
 CHARTED = {"overview", "compare", "queries", "backends", "locks", "io", "replication"}
+
+ORDER_ITEMS_SQL = """SELECT o.id, i.sku, i.quantity
+FROM orders AS o
+JOIN order_items AS i ON i.order_id = o.id
+WHERE o.customer_id = $1
+ORDER BY o.placed_at DESC
+LIMIT 10"""
 
 
 def capture(page: Page, root: str, output: Path) -> None:
@@ -43,6 +51,8 @@ def capture(page: Page, root: str, output: Path) -> None:
     target_url = page.url.rsplit("/", 1)[0]
     main = page.locator("main")
     for name, route, evidence in VIEWS:
+        # Query Lab has the SQL and catalog inputs above the plan. Show both in one frame.
+        page.set_viewport_size({"width": 1440, "height": 2050 if name == "query-lab" else 900})
         page.goto(f"{target_url}/{route}")
         expect(main).to_contain_text(re.compile(evidence, re.I), timeout=30_000)
         if name in CHARTED:
@@ -51,6 +61,13 @@ def capture(page: Page, root: str, output: Path) -> None:
             expect(main.locator(".uplot").nth(1)).to_be_visible()
         if name == "tables":
             main.locator(".recharts-surface").first.wait_for()
+        if name == "query-lab":
+            main.get_by_role("textbox", name="SQL query").fill(ORDER_ITEMS_SQL)
+            main.get_by_role("button", name="Build baseline").click()
+            main.get_by_role("button", name=re.compile(r"^Sort ")).click(timeout=60_000)
+            expect(main.locator(".pg-plan-source [data-matched=true]")).to_contain_text("ORDER BY")
+            main.get_by_text("Operation details", exact=True).click()
+            main.get_by_role("button", name="Zoom in").dblclick()
         page.wait_for_load_state("networkidle")
         expect(main.get_by_role("alert")).to_have_count(0)
         if name == "io":
@@ -59,6 +76,14 @@ def capture(page: Page, root: str, output: Path) -> None:
             if page.locator("html").get_attribute("data-bs-theme") != theme:
                 page.get_by_role("button", name=f"Switch to {theme} theme").click()
             expect(page.locator("html")).to_have_attribute("data-bs-theme", theme)
+            if name == "query-lab":
+                main.evaluate("el => el.scrollTop = 0")
+                expect(main.get_by_role("heading", name="Query Lab", exact=True)).to_be_in_viewport(
+                    ratio=1
+                )
+                expect(
+                    main.get_by_role("button", name=re.compile("^Index Scan ")).last
+                ).to_be_in_viewport(ratio=1)
             page.mouse.move(0, 0)
             page.evaluate("document.activeElement.blur()")
             page.evaluate("document.fonts.ready")
@@ -83,6 +108,7 @@ def check_homepage(page: Page, root: str) -> None:
         page.wait_for_function(
             """dark => [...document.querySelectorAll('picture img')].every(img =>
                 img.complete && img.naturalWidth === 1440 &&
+                img.naturalHeight === Number(img.getAttribute('height')) &&
                 img.currentSrc.endsWith('-dark.png') === dark)""",
             arg=theme == "dark",
         )

@@ -84,6 +84,7 @@ export default function QueryDetailPage() {
         ]}>
           <QueryDetailView
             d={d}
+            database={database || d.databases[0]?.database || ''}
             was={detailWas}
             targetId={targetId}
             points={seriesQ.data?.points ?? []}
@@ -100,6 +101,7 @@ export default function QueryDetailPage() {
 
 function QueryDetailView({
   d,
+  database,
   was,
   targetId,
   points,
@@ -109,6 +111,7 @@ function QueryDetailView({
   windowMinutes,
 }: {
   d: StatementDetailOut;
+  database: string;
   was: StatementDetailOut | undefined;
   targetId: string;
   points: StatementSeriesPoint[];
@@ -262,7 +265,8 @@ function QueryDetailView({
         />
       </div>
 
-      <DetailCard title={t('queryDetail.cards.queryText')}>
+      <DetailCard title={t('queryDetail.cards.queryText')} actions={<Link className="btn btn-sm btn-outline-secondary"
+        to={`/t/${targetId}/queries/${d.fingerprint}/planner?db=${encodeURIComponent(database)}`}>{t('planner.title')}</Link>}>
         <pre className="mb-0 small" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
           <code>{d.query_text ? <HighlightedSql text={d.query_text} /> : '-'}</code>
         </pre>
