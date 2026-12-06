@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { notifyManager, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle } from 'lucide-react';
 
@@ -14,7 +14,8 @@ export function GlobalFetchError() {
     const cache = queryClient.getQueryCache();
     const update = () => setErrored(anyQueryErrored(cache.getAll()));
     update();
-    return cache.subscribe(update);
+    // Query observers can register while another component is rendering.
+    return cache.subscribe(notifyManager.batchCalls(update));
   }, [queryClient]);
 
   if (!errored) return null;

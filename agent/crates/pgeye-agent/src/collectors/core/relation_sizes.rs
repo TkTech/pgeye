@@ -32,7 +32,7 @@ impl Collector for RelationSizesCollector {
                            s.after_compression_index_bytes AS c_indexes
                     FROM timescaledb_information.hypertables h,
                          LATERAL chunk_compression_stats(
-                             format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass
+                             to_regclass(format('%I.%I', h.hypertable_schema, h.hypertable_name))
                          ) s
                     WHERE s.after_compression_total_bytes IS NOT NULL
                  )"
@@ -94,7 +94,8 @@ impl Collector for RelationSizesCollector {
                         (COALESCE(pg_total_relation_size(c.reltoastrelid), 0){c_toast})::int8 AS toast,
                         (COALESCE(pg_indexes_size(c.oid), 0){c_indexes})::int8 AS indexes,
                         COALESCE(pn.nspname, '')::text AS parent_schema,
-                        COALESCE(pc.relname, '')::text AS parent_relation
+                        COALESCE(pc.relname, '')::text AS parent_relation,
+                        c.reltuples, c.relpages, c.relallvisible
                  FROM pg_class c
                  JOIN pg_namespace n ON n.oid = c.relnamespace
                  LEFT JOIN topmost t ON t.leaf = c.oid
@@ -132,6 +133,9 @@ impl Collector for RelationSizesCollector {
                     indexes_bytes: row.get::<_, i64>(5).max(0) as u64,
                     parent_schema: row.get(6),
                     parent_relation: row.get(7),
+                    catalog_tuples: Some(row.get(8)),
+                    catalog_pages: Some(row.get(9)),
+                    all_visible_pages: Some(row.get(10)),
                 });
         }
         Ok(n)

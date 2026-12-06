@@ -838,6 +838,10 @@ class RelationSizeCursor(models.Model):
     last_sampled_at = models.DateTimeField()
     last_state_at = models.DateTimeField(null=True, blank=True)
 
+    catalog_tuples = models.FloatField(null=True)
+    catalog_pages = models.PositiveBigIntegerField(null=True)
+    all_visible_pages = models.PositiveBigIntegerField(null=True)
+
     total_bytes = models.BigIntegerField(default=0)
     heap_bytes = models.BigIntegerField(default=0)
     toast_bytes = models.BigIntegerField(default=0)

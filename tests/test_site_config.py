@@ -8,6 +8,8 @@ from pydantic import ValidationError
 from config.settings import Settings
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from django.test import AsyncClient
     from pytest_django.fixtures import SettingsWrapper
 
@@ -48,6 +50,23 @@ async def test_browser_sentry_destination(
         assert "connect-src 'self' https://sentry.example:8443" in directives
     else:
         assert "connect-src 'self'" in directives
+
+
+async def test_planner_worker_retains_policy_on_revalidation(
+    client: AsyncClient, settings: SettingsWrapper, tmp_path: Path
+) -> None:
+    settings.STATIC_ROOT = tmp_path
+    worker = tmp_path / "spa/pgwhatif/worker.mjs"
+    worker.parent.mkdir(parents=True)
+    worker.write_text("export {};")
+    url = "/static/spa/pgwhatif/worker.mjs"
+    fresh = await client.head(url)
+    assert fresh.status_code == 200
+    policy = fresh["Content-Security-Policy"]
+    assert "'wasm-unsafe-eval'" in policy
+    cached = await client.head(url, headers={"If-None-Match": fresh["ETag"]})
+    assert cached.status_code == 304
+    assert cached["Content-Security-Policy"] == policy
 
 
 def test_hosted_features_are_opt_in(monkeypatch: pytest.MonkeyPatch) -> None:

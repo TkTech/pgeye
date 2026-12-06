@@ -251,10 +251,14 @@ async fn scan_schemas(
                     format_type(a.atttypid, a.atttypmod)::text,
                     NOT a.attnotnull,
                     COALESCE(pg_get_expr(ad.adbin, ad.adrelid), '')::text,
-                    COALESCE(col_description(a.attrelid, a.attnum), '')::text
+                    COALESCE(col_description(a.attrelid, a.attnum), '')::text,
+                    invalid_nn.oid IS NOT NULL
              FROM pg_attribute a
              LEFT JOIN pg_attrdef ad
                ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
+             LEFT JOIN pg_constraint invalid_nn
+               ON invalid_nn.conrelid = a.attrelid AND invalid_nn.contype = 'n'
+              AND NOT invalid_nn.convalidated AND invalid_nn.conkey = ARRAY[a.attnum]
              WHERE a.attrelid::int8 = ANY($1::int8[])
                AND a.attnum > 0
                AND NOT a.attisdropped
@@ -272,6 +276,7 @@ async fn scan_schemas(
                 nullable: row.get(4),
                 default_expr: row.get(5),
                 comment: row.get(6),
+                not_null_unvalidated: row.get(7),
             });
         }
     }
@@ -289,10 +294,16 @@ async fn scan_schemas(
         }
     }
 
+    let not_enforced = if ctx.caps.pg_version.0 >= 18 {
+        "NOT con.conenforced"
+    } else {
+        "false"
+    };
     let fks = ctx
         .querier
         .query(
-            "SELECT con.conrelid::int8,
+            &format!(
+                "SELECT con.conrelid::int8,
                     con.conname::text,
                     COALESCE((
                         SELECT array_agg(att.attname ORDER BY k.ordinality)
@@ -301,12 +312,17 @@ async fn scan_schemas(
                           ON att.attrelid = con.conrelid AND att.attnum = k.attnum
                     ), ARRAY[]::name[])::text[],
                     fns.nspname::text,
-                    fc.relname::text, con.conparentid <> 0
+                    fc.relname::text, con.conparentid <> 0,
+                    ARRAY(SELECT a.attname::text
+                          FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, pos)
+                          JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+                          ORDER BY k.pos), {not_enforced}
              FROM pg_constraint con
              JOIN pg_class fc ON fc.oid = con.confrelid
              JOIN pg_namespace fns ON fns.oid = fc.relnamespace
              WHERE con.contype = 'f' AND con.conrelid::int8 = ANY($1::int8[])
-             ORDER BY con.conrelid, con.oid",
+             ORDER BY con.conrelid, con.oid"
+            ),
             &[&by_oid.keys().copied().collect::<Vec<_>>()],
         )
         .await?;
@@ -319,6 +335,8 @@ async fn scan_schemas(
                 ref_schema: row.get(3),
                 ref_relation: row.get(4),
                 inherited: row.get(5),
+                ref_columns: row.get(6),
+                not_enforced: row.get(7),
             });
         }
     }
@@ -380,7 +398,7 @@ const INDEX_QUERY: &str = "SELECT x.indrelid::int8,
               ON att.attrelid = x.indrelid AND att.attnum = k.attnum AND k.attnum <> 0
             WHERE k.ordinality <= x.indnkeyatts
         ), ARRAY[]::text[])::text[],
-        x.indisexclusion
+        x.indisexclusion, x.indimmediate
  FROM pg_index x
  JOIN pg_class ic ON ic.oid = x.indexrelid
  JOIN pg_am am ON am.oid = ic.relam
@@ -399,6 +417,7 @@ fn decode_index(row: &tokio_postgres::Row) -> Option<proto::TableIndexDef> {
         columns: row.try_get(7).unwrap_or_default(),
         key_columns: row.try_get(8).unwrap_or_default(),
         is_exclusion: row.try_get(9).unwrap_or(false),
+        is_immediate: Some(row.get(10)),
     })
 }
 
@@ -416,7 +435,7 @@ mod tests {
             .unwrap();
         tokio::spawn(connection);
         let row = client.query_one(
-            "SELECT 0::bigint, 'gone'::text, pg_get_indexdef(0::oid), false, false, false, 'btree'::text, ARRAY[]::text[], ARRAY[]::text[], false",
+            "SELECT 0::bigint, 'gone'::text, pg_get_indexdef(0::oid), false, false, false, 'btree'::text, ARRAY[]::text[], ARRAY[]::text[], false, true",
             &[],
         ).await.unwrap();
         assert!(decode_index(&row).is_none());
@@ -447,7 +466,9 @@ mod tests {
                 "CREATE TEMP TABLE pgeye_keycols (a int, b text, c int, r int4range);
                  CREATE INDEX pgeye_keycols_expr ON pgeye_keycols (a, lower(b)) INCLUDE (c);
                  ALTER TABLE pgeye_keycols ADD CONSTRAINT pgeye_keycols_excl
-                     EXCLUDE USING gist (r WITH &&);",
+                     EXCLUDE USING gist (r WITH &&);
+                 ALTER TABLE pgeye_keycols ADD CONSTRAINT pgeye_keycols_pkey
+                     PRIMARY KEY (a) DEFERRABLE;",
             )
             .await
             .unwrap();
@@ -467,5 +488,8 @@ mod tests {
         assert!(!expr.is_exclusion);
         assert_eq!(expr.key_columns, vec!["a".to_string(), String::new()]);
         assert_eq!(expr.columns, vec!["a".to_string(), "c".to_string()]);
+        assert_eq!(expr.is_immediate, Some(true));
+        assert!(indexes[2].is_primary);
+        assert_eq!(indexes[2].is_immediate, Some(false));
     }
 }

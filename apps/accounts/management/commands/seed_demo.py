@@ -293,6 +293,7 @@ def add_catalog(batch: IngestEnvelope, stamp: int, *, baseline: bool = False) ->
                 columns=columns,
                 key_columns=columns,
                 method="btree",
+                is_immediate=True,
                 is_unique=unique,
                 is_primary=name.endswith("_pkey"),
                 is_valid=True,

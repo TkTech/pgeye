@@ -186,7 +186,16 @@ async def test_collection_target_hidden_across_orgs(
         pid=123,
         started=1_700_000_000,
     )
-    response = await getattr(authed_client, method)(url)
+    if path.endswith("/planner/completions"):
+        response = await authed_client.get(url, {"database": "pgeye"})
+    elif path.endswith("/planner/catalog"):
+        response = await authed_client.post(
+            url,
+            {"database": "pgeye", "references": [{"name": "users"}]},
+            content_type="application/json",
+        )
+    else:
+        response = await getattr(authed_client, method)(url)
     assert response.status_code == 404, response.content
     assert response.json() == {"detail": "Target not found."}
 

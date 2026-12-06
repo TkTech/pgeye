@@ -434,6 +434,7 @@ def _schema_snapshot_payload(s: pgeye_pb2.RelationSchemaSnapshot) -> dict[str, o
                 "name": c.name,
                 "data_type": c.data_type,
                 "nullable": c.nullable,
+                **({"not_null_unvalidated": True} if c.not_null_unvalidated else {}),
                 "default_expr": c.default_expr,
                 "comment": c.comment,
             }
@@ -449,6 +450,7 @@ def _schema_snapshot_payload(s: pgeye_pb2.RelationSchemaSnapshot) -> dict[str, o
                 "method": i.method,
                 "columns": list(i.columns),
                 "is_exclusion": i.is_exclusion,
+                **({"is_immediate": i.is_immediate} if i.HasField("is_immediate") else {}),
                 **({"key_columns": list(i.key_columns)} if i.key_columns else {}),
             }
             for i in s.indexes[:MAX_INDEXES_PER_RELATION]
@@ -464,6 +466,8 @@ def _schema_snapshot_payload(s: pgeye_pb2.RelationSchemaSnapshot) -> dict[str, o
                 "ref_schema": fk.ref_schema,
                 "ref_relation": fk.ref_relation,
                 "inherited": fk.inherited,
+                **({"not_enforced": True} if fk.not_enforced else {}),
+                **({"ref_columns": list(fk.ref_columns)} if fk.ref_columns else {}),
             }
             for fk in s.foreign_keys[:MAX_FOREIGN_KEYS_PER_RELATION]
         ],
@@ -774,6 +778,8 @@ _TABLE_STATS_SPEC = _CursorDeltaSpec(
     ),
     state_heartbeat=dt.timedelta(minutes=STATE_HEARTBEAT_MINUTES),
 )
+
+_PLANNER_SIZE_FIELDS = ("catalog_tuples", "catalog_pages", "all_visible_pages")
 
 _RELATION_SIZE_SPEC = _CursorDeltaSpec(
     identity_model=RelationIdentity,
@@ -1115,6 +1121,9 @@ def _persist_cursor_deltas(
             cur.source_epoch = epoch
         if isinstance(cur, TableStatsCursor) and isinstance(d, TableCounters):
             cur.frozen_xid_age = d.frozen_xid_age
+        if isinstance(cur, RelationSizeCursor) and isinstance(d, pgeye_pb2.RelationSizeSnapshot):
+            for field in _PLANNER_SIZE_FIELDS:
+                setattr(cur, field, getattr(d, field) if d.HasField(field) else None)
         cur.last_sampled_at = at
         for f, v in zip(spec.counter_fields, vals, strict=True):
             setattr(cur, f, v)
@@ -1152,6 +1161,8 @@ def _persist_cursor_deltas(
     cursor_fields = ["last_sampled_at", *spec.counter_fields]
     if spec.counter_fields:
         cursor_fields.append("source_epoch")
+    if spec is _RELATION_SIZE_SPEC:
+        cursor_fields.extend(_PLANNER_SIZE_FIELDS)
     if spec is _TABLE_STATS_SPEC:
         cursor_fields.append("frozen_xid_age")
     if spec is _INDEX_USAGE_SPEC:
