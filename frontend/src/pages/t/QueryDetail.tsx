@@ -78,7 +78,6 @@ export default function QueryDetailPage() {
     >
       {(d) => (
         <PageAnnotations tier="metrics" compact kinds={queryEvents} scopes={["server-settings", "statement-counters",
-          database ? annotationScope("query", database, fingerprint) : annotationScope("query", fingerprint),
           ...(d.tables ?? []).filter(row => row.schema_exact && row.database)
             .map(row => annotationScope("table", row.database, row.schema_name, row.relation)),
         ]}>

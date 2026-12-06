@@ -1810,7 +1810,6 @@ export default interface Resources {
       "currentConfiguration": "Current configuration",
       "events_one": "{{count}} event",
       "events_other": "{{count}} events",
-      "gap": "Query counter discontinuity",
       "indexAdded": "Index first observed",
       "indexRemoved": "Index no longer observed",
       "lastSeen": "Last seen {{time}}",

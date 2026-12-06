@@ -1,4 +1,4 @@
-"""Publish discontinuities observed in statement counters."""
+"""Publish confirmed resets of cluster-wide statement statistics."""
 
 from __future__ import annotations
 
@@ -8,29 +8,10 @@ from typing import TYPE_CHECKING
 
 from apps.collection.models import Annotation, StatementsInfoSample
 
-from .annotations import identity_key, observed_time, scope
+from .annotations import observed_time
 
 if TYPE_CHECKING:
     from uuid import UUID
-
-
-def query_gap(
-    target_id: str | UUID, database: str, fingerprint: int, previous: dt.datetime, at: dt.datetime
-) -> Annotation:
-    """Mark the first sample after a statement's counters decreased."""
-    name = str(fingerprint)
-    scopes = [scope("database", database)] if database else []
-    payload = {"database": database} if database else {}
-    return Annotation(
-        target_id=target_id,
-        at=at,
-        end=at,
-        kind="query_gap",
-        priority="high",
-        key=identity_key(database, "", "", name),
-        scopes=[*scopes, scope("query", name), scope("query", database, name)],
-        payload={**payload, "object_name": name, "observed_after": previous.isoformat()},
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,31 +22,20 @@ class MarkerChange:
     confirmed: bool
 
     def publish(self, target_id: str | UUID) -> None:
-        """Share one annotation per marker and upgrade a gap when another read confirms a reset."""
-        key = self.reported.isoformat()
-        kind = "stats_reset" if self.confirmed else "query_gap"
-        existing = Annotation.objects.filter(
-            target_id=target_id, key=key, kind__in=["query_gap", "stats_reset"]
-        ).first()
-        if existing is not None and (existing.kind == kind or not self.confirmed):
-            return
+        """Record a cluster-wide reset once, even when several sources report it."""
         at, timing = observed_time(self.reported, self.previous, self.sampled)
-        if existing is None:
-            Annotation.objects.create(
-                target_id=target_id,
-                at=at,
-                end=at,
-                kind=kind,
-                key=key,
-                priority="high",
-                scopes=["statement-counters"],
-                payload=timing,
-            )
-        else:
-            existing.at = existing.end = at
-            existing.kind = kind
-            existing.payload = timing
-            existing.save(update_fields=["at", "end", "kind", "payload"])
+        Annotation.objects.get_or_create(
+            target_id=target_id,
+            kind="stats_reset",
+            key=self.reported.isoformat(),
+            defaults={
+                "at": at,
+                "end": at,
+                "priority": "high",
+                "scopes": ["statement-counters"],
+                "payload": timing,
+            },
+        )
 
 
 def marker_change(
@@ -101,5 +71,5 @@ def observe_info_marker(target_id: str | UUID, info: StatementsInfoSample) -> No
         if known is not None:
             previous, last_marker = known
     change = marker_change(info.stats_reset, last_marker, previous, info.sampled_at)
-    if change is not None:
+    if change is not None and change.confirmed:
         change.publish(target_id)
