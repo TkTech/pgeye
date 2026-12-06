@@ -3,13 +3,6 @@ set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
-py_files=$(git diff --cached --name-only --diff-filter=ACM -- '*.py' || true)
-front_files=$(git diff --cached --name-only --diff-filter=ACM -- 'frontend/' || true)
-
-if [ -z "$py_files" ] && [ -z "$front_files" ]; then
-  exit 0
-fi
-
 ensure_up() {
   local svc=$1
   if ! docker compose ps --status running --services 2>/dev/null | grep -qx "$svc"; then
@@ -18,15 +11,14 @@ ensure_up() {
   fi
 }
 
-if [ -n "$py_files" ]; then
+if ! git diff --cached --quiet -- '*.py' '*.pyi' pyproject.toml uv.lock; then
   ensure_up backend
-  # shellcheck disable=SC2086
-  docker compose exec -T backend ruff check --force-exclude $py_files
-  # shellcheck disable=SC2086
-  docker compose exec -T backend ruff format --check --force-exclude $py_files
+  docker compose exec -T backend ruff check .
+  docker compose exec -T backend ruff format --check .
+  docker compose exec -T backend pyrefly check
 fi
 
-if [ -n "$front_files" ]; then
+if ! git diff --cached --quiet -- frontend/; then
   ensure_up frontend
   docker compose exec -T frontend pnpm lint
 fi

@@ -286,7 +286,7 @@ def check_partition_sizes(page: Page) -> None:
 
 def check_primary_key_edit(page: Page) -> None:
     index_sql = "CREATE UNIQUE INDEX invoices_pkey ON public.invoices (id)"
-    table = {
+    table: dict[str, object] = {
         "schema_name": "public",
         "name": "invoices",
         "columns": [
@@ -308,7 +308,9 @@ def check_primary_key_edit(page: Page) -> None:
     )
     with page.expect_request(lambda req: "/planner/catalog" in req.url) as request:
         page.get_by_role("button", name="Build baseline").click()
-    assert request.value.post_data_json["references"] == [{"name": "invoices", "schema_name": None}]
+    payload = request.value.post_data_json
+    assert isinstance(payload, dict)
+    assert payload["references"] == [{"name": "invoices", "schema_name": None}]
     page.get_by_text("public.invoices", exact=True).first.click()
     page.get_by_role("button", name="Edit invoices_pkey").click()
     page.get_by_role("textbox", name="CREATE INDEX SQL").fill(index_sql + " INCLUDE (amount)")
