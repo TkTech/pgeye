@@ -22,6 +22,7 @@ from apps.api.pagination import (
     search_pattern,
 )
 from apps.api.sql import SqlParameter
+from apps.ingest.coverage import extended_stats_sources
 
 from ._common import (
     LIVE_STATE_WHERE,
@@ -144,6 +145,7 @@ base AS (
     LEFT JOIN collection_relationcolumnstats cs
       ON cs.target_id = sn.target_id
      AND cs.database = sn.database AND cs.schema = sn.schema AND cs.relation = sn.relation
+     AND cs.columns <> '[]'
     LEFT JOIN activity a
       ON a.database = sn.database AND a.schema = sn.schema AND a.relation = sn.relation{was_join}
     WHERE sn.target_id = %(target_id)s
@@ -302,7 +304,7 @@ rels AS (
             -- all-NULL (or point/xml) column reads n_distinct=0 but is analyzed.
             FROM jsonb_array_elements(cs.columns) e
         ), 0)::int AS analyzed_columns,
-        cs.id IS NOT NULL AS has_stats,
+        (cs.columns <> '[]' OR cs.extended_statistics <> '[]') AS has_stats,
         -- Postgres' own autoanalyze trigger condition. Per-table reloptions
         -- override the defaults; NULL there means "no override, use the GUC".
         COALESCE(b.n_mod_since_analyze, 0) > (
@@ -353,7 +355,7 @@ def _coverage(target_id: str, as_of: dt.datetime) -> StatsCoverageOut:
             """
             SELECT bool_and(via_helper), max(sampled_at)
             FROM collection_relationcolumnstats
-            WHERE target_id = %s
+            WHERE target_id = %s AND (columns <> '[]' OR extended_statistics <> '[]')
             """,
             [target_id],
         )
@@ -367,5 +369,6 @@ def _coverage(target_id: str, as_of: dt.datetime) -> StatsCoverageOut:
         columns_total=cols_total or 0,
         columns_analyzed=cols_analyzed or 0,
         via_helper=bool(via_helper),
+        extended_stats_sources=extended_stats_sources(target_id),
         stats_sampled_at=sampled_at,
     )

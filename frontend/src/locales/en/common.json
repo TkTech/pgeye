@@ -1473,7 +1473,9 @@
     },
     "coverageBody": "Statistics cover {{withStats}} of {{total}} relations. The agent reads pg_stats for tables its role can access. For wider coverage, a PostgreSQL superuser must own the SECURITY DEFINER helper.",
     "coverageHelp": "Generate the helper SQL with pgeye-agent --print-setup-sql.",
-    "coverageTitle": "Column statistics are incomplete",
+    "coverageTitle": "Planner statistics coverage",
+    "extendedDirect": "Extended statistics use the monitoring role’s table visibility in {{databases}}.",
+    "extendedFailed": "Extended statistics collection failed in {{databases}}. Previously collected estimates may be stale.",
     "filterMissing": "Incomplete analysis",
     "help": {
       "collected": "When the agent last refreshed these numbers.",

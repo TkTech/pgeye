@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { PlannerColumn } from './plannerColumn';
+import type { PlannerExtendedStatistics } from './plannerExtendedStatistics';
 import type { PlannerForeignKey } from './plannerForeignKey';
 import type { PlannerIndex } from './plannerIndex';
 import type { PlannerParent } from './plannerParent';
@@ -20,6 +21,7 @@ export interface PlannerRelation {
   all_visible_pages: number | null;
   partition_by: PlannerPartition | null;
   partition_parent: PlannerParent | null;
+  extended_statistics?: PlannerExtendedStatistics[];
   foreign_keys: PlannerForeignKey[];
   columns: PlannerColumn[];
   indexes: PlannerIndex[];

@@ -378,6 +378,10 @@ async def test_ingest_persists_all_new_sources(
     c2.avg_width = 16
     c2.n_distinct = 42.0
     c2.has_correlation = False
+    cs.extended_stats_via_helper = True
+    stats = cs.extended_statistics.add(columns=["id", "location"])
+    stats.ndistinct.add(columns=["id", "location"], count=135)
+    stats.dependencies.add(determinants=["id"], dependent="location", degree=1)
 
     r = await client.post(
         "/api/ingest/v1/snapshots",
@@ -414,6 +418,14 @@ async def test_ingest_persists_all_new_sources(
     assert cols["location"]["correlation"] is None
     assert cols["id"]["n_distinct"] == -1.0
     assert cs_row.via_helper is True
+    assert cs_row.extended_statistics == [
+        {
+            "columns": ["id", "location"],
+            "inherited": False,
+            "ndistinct": [{"columns": ["id", "location"], "count": 135}],
+            "dependencies": [{"determinants": ["id"], "dependent": "location", "degree": 1}],
+        }
+    ]
 
     rep_row = await ReplicationSample.objects.filter(target=target).afirst()
     assert rep_row is not None
@@ -430,6 +442,48 @@ async def test_ingest_persists_all_new_sources(
     assert set(refs) == {"orders", "customers"}
     assert refs["orders"].schema_name == ""
     assert refs["customers"].schema_name == "public"
+
+
+async def test_failed_extended_read_retains_estimates_until_success(target: Target) -> None:
+    from asgiref.sync import sync_to_async
+    from django.utils import timezone
+
+    from apps.collection.models import RelationColumnStats
+    from apps.ingest.jobs import _upsert_column_stats
+
+    snap = pgeye_pb2.ColumnStatsSnapshot(
+        database="shop", schema="public", relation="orders", extended_stats_via_helper=True
+    )
+    snap.columns.add(name="id", avg_width=4)
+    snap.extended_statistics.add(columns=["id", "account"]).ndistinct.add(
+        columns=["id", "account"], count=100
+    )
+    await sync_to_async(_upsert_column_stats)(target.id, [snap], timezone.now())
+    late = pgeye_pb2.ColumnStatsSnapshot()
+    late.CopyFrom(snap)
+    late.sampled_at_unix_micros = int(time.time() * 1_000_000)
+    late.extended_statistics[0].ndistinct[0].count = 125
+    snap.ClearField("extended_stats_via_helper")
+    snap.ClearField("extended_statistics")
+    snap.columns[0].avg_width = 8
+    await sync_to_async(_upsert_column_stats)(target.id, [snap], timezone.now())
+    row = await RelationColumnStats.objects.aget(target=target)
+    assert row.columns[0]["avg_width"] == 8
+    assert row.extended_statistics[0]["ndistinct"][0]["count"] == 100
+
+    # The latest successful scan was delayed behind the failed one.
+    await sync_to_async(_upsert_column_stats)(target.id, [late], timezone.now())
+    await row.arefresh_from_db()
+    assert row.columns[0]["avg_width"] == 8
+    assert row.extended_statistics[0]["ndistinct"][0]["count"] == 125
+
+    snap.extended_stats_via_helper = False
+    await sync_to_async(_upsert_column_stats)(target.id, [snap], timezone.now())
+    await row.arefresh_from_db()
+    assert row.extended_statistics == []
+    await sync_to_async(_upsert_column_stats)(target.id, [late], timezone.now())
+    await row.arefresh_from_db()
+    assert row.extended_statistics == []
 
 
 async def test_upsert_dedupes_duplicate_relation_keys(target: Target) -> None:

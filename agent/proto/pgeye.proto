@@ -104,6 +104,8 @@ message MonitoredDatabase {
   repeated string failed_collectors = 6;
   int32 connection_limit = 7;
   optional bool timescale_installed = 8;
+  // Present on successful reads, including databases with zero visible statistics.
+  optional bool extended_stats_via_helper = 9;
 }
 message ConnectionProbe {
   int64 sampled_at_unix_micros = 1;
@@ -568,6 +570,25 @@ message ColumnStat {
   bool   has_correlation = 14;
 }
 
+message DistinctCount {
+  repeated string columns = 1;
+  double count = 2;
+}
+
+message FunctionalDependency {
+  repeated string determinants = 1;
+  string dependent = 2;
+  double degree = 3;
+}
+
+// One ANALYZE result for one plain-column statistics object and inheritance scope.
+message ExtendedStatistics {
+  repeated string columns = 1;
+  bool inherited = 2;
+  repeated DistinctCount ndistinct = 3;
+  repeated FunctionalDependency dependencies = 4;
+}
+
 message ColumnStatsSnapshot {
   int64  sampled_at_unix_micros = 1;
   string database = 2;
@@ -575,6 +596,9 @@ message ColumnStatsSnapshot {
   string relation = 4;
 
   repeated ColumnStat columns = 10;
+  repeated ExtendedStatistics extended_statistics = 11;
+  // An absent source leaves the last successful extended sample intact.
+  optional bool extended_stats_via_helper = 12;
 
   // False when the agent read pg_stats directly rather than through the
   // helper. pg_stats filters rows by has_column_privilege, so without the

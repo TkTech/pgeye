@@ -57,10 +57,8 @@ pub struct ServerConfig {
     /// bundle is strictly preferable. Logged loudly on startup.
     #[serde(default)]
     pub tls_accept_invalid_certs: bool,
-    /// Collect planner column statistics (null_frac, avg_width, n_distinct,
-    /// correlation) from pg_stats. These four scalars carry no row values -
-    /// see the safety contract on ColumnStatsSnapshot in the proto - but the
-    /// knob exists for deployments that want zero column-level introspection.
+    /// Collect scalar column estimates, multicolumn distinct counts and
+    /// functional dependency strengths. Sampled row values are excluded.
     #[serde(default = "default_true")]
     pub collect_column_stats: bool,
 }

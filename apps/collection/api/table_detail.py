@@ -487,10 +487,14 @@ async def table_detail(
     stats_sampled_at = None
     stats_via_helper = False
     if columns:
-        col_stats = await RelationColumnStats.objects.filter(
-            target=target, database=database, schema=schema_name, relation=relation
-        ).afirst()
-        if col_stats is not None:
+        col_stats = (
+            await RelationColumnStats.objects.filter(
+                target=target, database=database, schema=schema_name, relation=relation
+            )
+            .only("sampled_at", "via_helper", "columns")
+            .afirst()
+        )
+        if col_stats is not None and col_stats.columns:
             stats_sampled_at = col_stats.sampled_at
             stats_via_helper = col_stats.via_helper
             by_name: dict[str, PlannerColumn] = {}

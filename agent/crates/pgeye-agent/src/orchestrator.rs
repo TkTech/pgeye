@@ -621,6 +621,56 @@ mod tests {
         let _ = rustls::crypto::ring::default_provider().install_default();
         Orchestrator::new(&cfg).await.unwrap()
     }
+    #[tokio::test]
+    async fn failing_extended_helper_still_delivers_scalar_statistics() -> anyhow::Result<()> {
+        let Ok(dsn) = std::env::var("PGEYE_TEST_DSN") else {
+            return Ok(());
+        };
+        let (owner, connection) = tokio_postgres::connect(&dsn, NoTls).await?;
+        tokio::spawn(connection);
+        let db = format!("pgeye_stats_{}", uuid::Uuid::new_v4().simple());
+        owner
+            .batch_execute(&format!("CREATE DATABASE {db}"))
+            .await?;
+        let result = async {
+            let mut config: tokio_postgres::Config = dsn.parse()?;
+            let (fixture, conn) = config.dbname(&db).connect(NoTls).await?;
+            tokio::spawn(conn);
+            fixture
+                .batch_execute(
+                    "CREATE TABLE pairs (a int, b int);
+                 INSERT INTO pairs VALUES (1, 1), (2, 2);
+                 ANALYZE pairs;
+                 CREATE SCHEMA pgeye;
+                 CREATE FUNCTION pgeye.get_extended_stats() RETURNS int
+                     LANGUAGE sql SECURITY DEFINER AS 'SELECT 1';",
+                )
+                .await?;
+            let mut agent = test_agent(&dsn, vec![db.clone()]).await;
+            let (envelope, _) = agent.run_cycle(&[Cadence::Full]).await;
+            Ok::<_, anyhow::Error>(envelope)
+        }
+        .await;
+        owner
+            .batch_execute(&format!("DROP DATABASE {db} WITH (FORCE)"))
+            .await?;
+        let envelope = result?;
+        let member = &envelope.database_inventory.unwrap().databases[0];
+        assert!(member
+            .failed_collectors
+            .iter()
+            .any(|name| name == "extended_stats"));
+        assert_eq!(member.extended_stats_via_helper, None);
+        let snapshot = envelope
+            .column_stats
+            .iter()
+            .find(|s| s.relation == "pairs")
+            .unwrap();
+        assert_eq!(snapshot.columns.len(), 2);
+        assert_eq!(snapshot.extended_stats_via_helper, None);
+        Ok(())
+    }
+
     /// Drop a publication between full scans and check the resulting catalog evidence.
     #[tokio::test]
     async fn full_scan_reports_the_catalog_after_dropping_a_publication() {

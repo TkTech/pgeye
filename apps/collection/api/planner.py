@@ -10,6 +10,7 @@ from ninja import Schema
 from ninja.errors import HttpError
 from pydantic import Field
 
+from apps.ingest.coverage import extended_stats_sources
 from apps.targets.models import Target
 
 from ..models import IndexIdentity, RelationColumnStats, RelationIdentity, RelationSchemaSnapshot
@@ -60,6 +61,24 @@ class PlannerForeignKey(Schema):
     ref_columns: list[str]
 
 
+class PlannerDistinctCount(Schema):
+    columns: list[str]
+    count: float
+
+
+class PlannerFunctionalDependency(Schema):
+    determinants: list[str]
+    dependent: str
+    degree: float
+
+
+class PlannerExtendedStatistics(Schema):
+    columns: list[str]
+    inherited: bool
+    ndistinct: list[PlannerDistinctCount]
+    dependencies: list[PlannerFunctionalDependency]
+
+
 class PlannerIndex(Schema):
     primary: bool = False
     immediate: bool = True
@@ -79,6 +98,7 @@ class PlannerRelation(Schema):
     all_visible_pages: int | None
     partition_by: PlannerPartition | None
     partition_parent: PlannerParent | None
+    extended_statistics: list[PlannerExtendedStatistics] = Field(default_factory=list)
     foreign_keys: list[PlannerForeignKey]
     columns: list[PlannerColumn]
     indexes: list[PlannerIndex]
@@ -223,10 +243,7 @@ def _catalog(
         warnings.append(
             f"The target uses {block_size}-byte pages. The planner build uses 8192-byte pages."
         )
-    stats = {
-        (s.schema, s.relation): {(c["name"], bool(c.get("inherited"))): c for c in s.columns}
-        for s in RelationColumnStats.objects.filter(**scope)
-    }
+    stats = {(s.schema, s.relation): s for s in RelationColumnStats.objects.filter(**scope)}
     size_names = {name for _, name in selected}
     for rel in selected.values():
         if rel.is_hypertable and not rel.partitions_truncated:
@@ -253,7 +270,12 @@ def _catalog(
     }
     relations = []
     for key, rel in selected.items():
-        scalar_stats = stats.get(key, {})
+        collected = stats.get(key)
+        scalar_stats = (
+            {(c["name"], bool(c.get("inherited"))): c for c in collected.columns}
+            if collected
+            else {}
+        )
         size = sizes.get(key, _Size())
         if rel.is_hypertable:
             # A Timescale chunk is an inheritance child. Model the heap footprint
@@ -301,6 +323,18 @@ def _catalog(
                     correlation=s.get("correlation"),
                 )
             )
+        column_names = {c.name for c in columns}
+        extended_statistics = []
+        for obj in collected.extended_statistics if collected else []:
+            # Schema and ANALYZE snapshots arrive independently.
+            if not column_names.issuperset(obj["columns"]):
+                continue
+            stat = PlannerExtendedStatistics.model_validate(obj)
+            if rel.is_hypertable:
+                if not stat.inherited:
+                    continue
+                stat.inherited = False  # The synthetic heap represents all chunks.
+            extended_statistics.append(stat)
         indexes = []
         for idx in rel.indexes:
             if not idx.get("is_valid", True):
@@ -374,9 +408,19 @@ def _catalog(
                 partition_by=partition,
                 partition_parent=parent,
                 foreign_keys=foreign_keys,
+                extended_statistics=extended_statistics,
             )
         )
     if relations:
+        source = extended_stats_sources(target.pk).get(payload.database)
+        if source == "direct":
+            warnings.append(
+                "Extended statistics cover only tables the monitoring role can see in pg_stats_ext."
+            )
+        elif source == "failed":
+            warnings.append(
+                "The latest extended statistics read failed. Earlier estimates may be stale."
+            )
         warnings.append(
             "The snapshot uses the latest collected metadata. Session settings can differ."
         )

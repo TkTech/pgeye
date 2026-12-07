@@ -154,6 +154,10 @@ export default function StatisticsPage() {
   const cov = coverage.data;
   const helperMissing = Boolean(cov && !cov.via_helper && cov.relations_with_stats > 0);
 
+  const sources = Object.entries(cov?.extended_stats_sources ?? {});
+  const direct = sources.filter(([, source]) => source === 'direct').map(([db]) => db);
+  const failed = sources.filter(([, source]) => source === 'failed').map(([db]) => db);
+
   return (
     <>
       <PageHeader title={t('statistics.title')} />
@@ -211,14 +215,15 @@ export default function StatisticsPage() {
         </div>
       ) : null}
 
-      {helperMissing ? (
+      {helperMissing || direct.length > 0 || failed.length > 0 ? (
         <div className="alert alert-warning py-2 px-3 small" role="status">
-          <strong>{t('statistics.coverageTitle')}</strong>{' '}
-          {t('statistics.coverageBody', {
-            withStats: cov?.relations_with_stats ?? 0,
-            total: cov?.relations_total ?? 0,
-          })}{' '}
-          <code>{t('statistics.coverageHelp')}</code>
+          <strong>{t('statistics.coverageTitle')}</strong>
+          {helperMissing && <div>{t('statistics.coverageBody', {
+            withStats: cov?.relations_with_stats ?? 0, total: cov?.relations_total ?? 0,
+          })}</div>}
+          {direct.length > 0 && <div>{t('statistics.extendedDirect', { databases: direct.join(', ') })}</div>}
+          {failed.length > 0 && <div>{t('statistics.extendedFailed', { databases: failed.join(', ') })}</div>}
+          {(helperMissing || direct.length > 0) && <code>{t('statistics.coverageHelp')}</code>}
         </div>
       ) : null}
 

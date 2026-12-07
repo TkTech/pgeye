@@ -303,6 +303,7 @@ async def test_relation_without_stats_still_listed(
     """A relation the agent could not read must stay visible, otherwise a
     permissions problem looks like a clean cluster."""
     await _seed_schema(target, relation="secret", columns=[{"name": "id"}])
+    await _seed_stats(target, relation="secret", columns=[])
 
     r = await authed_client.get(f"/api/collection/{target.id}/statistics/relations")
     rows = {i["relation"]: i for i in r.json()["items"]}
@@ -388,12 +389,38 @@ async def test_coverage_reports_helper_absence(authed_client: AsyncClient, targe
     await _seed_schema(target, relation="b", columns=[{"name": "id"}])
     await _seed_stats(target, relation="a", columns=[_col("id")], via_helper=False)
 
+    await _seed_stats(target, relation="b", columns=[], via_helper=True)
+
     r = await authed_client.get(f"/api/collection/{target.id}/statistics/coverage")
     assert r.status_code == 200, r.content
     body = r.json()
     assert body["relations_total"] == 2
     assert body["relations_with_stats"] == 1
     assert body["via_helper"] is False
+
+
+async def test_extended_coverage_includes_empty_databases(
+    authed_client: AsyncClient, target: Target
+) -> None:
+    from apps.ingest.coverage import record_reads
+    from apps.ingest.jobs import _ts_required
+    from apps.ingest.proto.pgeye_pb2 import IngestEnvelope
+
+    envelope = IngestEnvelope()
+    members = envelope.database_inventory.databases
+    members.add(name="empty", extended_stats_via_helper=True)
+    members.add(name="limited", extended_stats_via_helper=False)
+    members.add(name="unavailable", failed_collectors=["extended_stats"])
+    members.add(name="scalar_failure", failed_collectors=["column_stats"])
+    members.add(name="unknown")
+    await sync_to_async(record_reads)(target.id, envelope, timezone.now(), _ts_required)
+    response = await authed_client.get(f"/api/collection/{target.id}/statistics/coverage")
+    assert response.json()["extended_stats_sources"] == {
+        "empty": "helper",
+        "limited": "direct",
+        "unavailable": "failed",
+        "scalar_failure": "failed",
+    }
 
 
 async def test_coverage_via_helper_requires_all_relations(
@@ -599,6 +626,7 @@ async def test_table_detail_without_stats_leaves_columns_null(
     """The catalog columns still render; the statistics cells are simply
     absent rather than zero."""
     await _seed_schema(target, relation="bare", columns=[{"name": "id"}])
+    await _seed_stats(target, relation="bare", columns=[])
 
     r = await authed_client.get(f"/api/collection/{target.id}/tables/pgeye/public/bare")
     col = r.json()["columns"][0]

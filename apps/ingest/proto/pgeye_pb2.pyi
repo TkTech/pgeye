@@ -117,7 +117,7 @@ class DatabaseInventory(_message.Message):
     def __init__(self, sampled_at_unix_micros: _Optional[int] = ..., databases: _Optional[_Iterable[_Union[MonitoredDatabase, _Mapping]]] = ...) -> None: ...
 
 class MonitoredDatabase(_message.Message):
-    __slots__ = ("name", "oid", "reachable", "xid_age", "multixact_age", "failed_collectors", "connection_limit", "timescale_installed")
+    __slots__ = ("name", "oid", "reachable", "xid_age", "multixact_age", "failed_collectors", "connection_limit", "timescale_installed", "extended_stats_via_helper")
     NAME_FIELD_NUMBER: _ClassVar[int]
     OID_FIELD_NUMBER: _ClassVar[int]
     REACHABLE_FIELD_NUMBER: _ClassVar[int]
@@ -126,6 +126,7 @@ class MonitoredDatabase(_message.Message):
     FAILED_COLLECTORS_FIELD_NUMBER: _ClassVar[int]
     CONNECTION_LIMIT_FIELD_NUMBER: _ClassVar[int]
     TIMESCALE_INSTALLED_FIELD_NUMBER: _ClassVar[int]
+    EXTENDED_STATS_VIA_HELPER_FIELD_NUMBER: _ClassVar[int]
     name: str
     oid: int
     reachable: bool
@@ -134,7 +135,8 @@ class MonitoredDatabase(_message.Message):
     failed_collectors: _containers.RepeatedScalarFieldContainer[str]
     connection_limit: int
     timescale_installed: bool
-    def __init__(self, name: _Optional[str] = ..., oid: _Optional[int] = ..., reachable: _Optional[bool] = ..., xid_age: _Optional[int] = ..., multixact_age: _Optional[int] = ..., failed_collectors: _Optional[_Iterable[str]] = ..., connection_limit: _Optional[int] = ..., timescale_installed: _Optional[bool] = ...) -> None: ...
+    extended_stats_via_helper: bool
+    def __init__(self, name: _Optional[str] = ..., oid: _Optional[int] = ..., reachable: _Optional[bool] = ..., xid_age: _Optional[int] = ..., multixact_age: _Optional[int] = ..., failed_collectors: _Optional[_Iterable[str]] = ..., connection_limit: _Optional[int] = ..., timescale_installed: _Optional[bool] = ..., extended_stats_via_helper: _Optional[bool] = ...) -> None: ...
 
 class ConnectionProbe(_message.Message):
     __slots__ = ("sampled_at_unix_micros", "reachable")
@@ -714,21 +716,55 @@ class ColumnStat(_message.Message):
     has_correlation: bool
     def __init__(self, name: _Optional[str] = ..., inherited: _Optional[bool] = ..., null_frac: _Optional[float] = ..., avg_width: _Optional[int] = ..., n_distinct: _Optional[float] = ..., correlation: _Optional[float] = ..., has_correlation: _Optional[bool] = ...) -> None: ...
 
+class DistinctCount(_message.Message):
+    __slots__ = ("columns", "count")
+    COLUMNS_FIELD_NUMBER: _ClassVar[int]
+    COUNT_FIELD_NUMBER: _ClassVar[int]
+    columns: _containers.RepeatedScalarFieldContainer[str]
+    count: float
+    def __init__(self, columns: _Optional[_Iterable[str]] = ..., count: _Optional[float] = ...) -> None: ...
+
+class FunctionalDependency(_message.Message):
+    __slots__ = ("determinants", "dependent", "degree")
+    DETERMINANTS_FIELD_NUMBER: _ClassVar[int]
+    DEPENDENT_FIELD_NUMBER: _ClassVar[int]
+    DEGREE_FIELD_NUMBER: _ClassVar[int]
+    determinants: _containers.RepeatedScalarFieldContainer[str]
+    dependent: str
+    degree: float
+    def __init__(self, determinants: _Optional[_Iterable[str]] = ..., dependent: _Optional[str] = ..., degree: _Optional[float] = ...) -> None: ...
+
+class ExtendedStatistics(_message.Message):
+    __slots__ = ("columns", "inherited", "ndistinct", "dependencies")
+    COLUMNS_FIELD_NUMBER: _ClassVar[int]
+    INHERITED_FIELD_NUMBER: _ClassVar[int]
+    NDISTINCT_FIELD_NUMBER: _ClassVar[int]
+    DEPENDENCIES_FIELD_NUMBER: _ClassVar[int]
+    columns: _containers.RepeatedScalarFieldContainer[str]
+    inherited: bool
+    ndistinct: _containers.RepeatedCompositeFieldContainer[DistinctCount]
+    dependencies: _containers.RepeatedCompositeFieldContainer[FunctionalDependency]
+    def __init__(self, columns: _Optional[_Iterable[str]] = ..., inherited: _Optional[bool] = ..., ndistinct: _Optional[_Iterable[_Union[DistinctCount, _Mapping]]] = ..., dependencies: _Optional[_Iterable[_Union[FunctionalDependency, _Mapping]]] = ...) -> None: ...
+
 class ColumnStatsSnapshot(_message.Message):
-    __slots__ = ("sampled_at_unix_micros", "database", "schema", "relation", "columns", "via_helper")
+    __slots__ = ("sampled_at_unix_micros", "database", "schema", "relation", "columns", "extended_statistics", "extended_stats_via_helper", "via_helper")
     SAMPLED_AT_UNIX_MICROS_FIELD_NUMBER: _ClassVar[int]
     DATABASE_FIELD_NUMBER: _ClassVar[int]
     SCHEMA_FIELD_NUMBER: _ClassVar[int]
     RELATION_FIELD_NUMBER: _ClassVar[int]
     COLUMNS_FIELD_NUMBER: _ClassVar[int]
+    EXTENDED_STATISTICS_FIELD_NUMBER: _ClassVar[int]
+    EXTENDED_STATS_VIA_HELPER_FIELD_NUMBER: _ClassVar[int]
     VIA_HELPER_FIELD_NUMBER: _ClassVar[int]
     sampled_at_unix_micros: int
     database: str
     schema: str
     relation: str
     columns: _containers.RepeatedCompositeFieldContainer[ColumnStat]
+    extended_statistics: _containers.RepeatedCompositeFieldContainer[ExtendedStatistics]
+    extended_stats_via_helper: bool
     via_helper: bool
-    def __init__(self, sampled_at_unix_micros: _Optional[int] = ..., database: _Optional[str] = ..., schema: _Optional[str] = ..., relation: _Optional[str] = ..., columns: _Optional[_Iterable[_Union[ColumnStat, _Mapping]]] = ..., via_helper: _Optional[bool] = ...) -> None: ...
+    def __init__(self, sampled_at_unix_micros: _Optional[int] = ..., database: _Optional[str] = ..., schema: _Optional[str] = ..., relation: _Optional[str] = ..., columns: _Optional[_Iterable[_Union[ColumnStat, _Mapping]]] = ..., extended_statistics: _Optional[_Iterable[_Union[ExtendedStatistics, _Mapping]]] = ..., extended_stats_via_helper: _Optional[bool] = ..., via_helper: _Optional[bool] = ...) -> None: ...
 
 class IndexUsageSample(_message.Message):
     __slots__ = ("sampled_at_unix_micros", "database", "schema", "relation", "index_name", "idx_scan", "idx_tup_read", "idx_tup_fetch", "idx_blks_read", "idx_blks_hit", "parent_schema", "parent_relation", "parent_index_name", "source_epoch")

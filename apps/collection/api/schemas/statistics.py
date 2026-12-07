@@ -5,6 +5,7 @@ import datetime as dt
 from ninja import Schema
 
 from apps.api.pagination import Page
+from apps.ingest.coverage import ExtendedStatsSource
 
 
 class StatsRelationRowWas(Schema):
@@ -45,4 +46,5 @@ class StatsCoverageOut(Schema):
     columns_total: int
     columns_analyzed: int
     via_helper: bool
+    extended_stats_sources: dict[str, ExtendedStatsSource]
     stats_sampled_at: dt.datetime | None

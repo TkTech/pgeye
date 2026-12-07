@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from django.db import connection
 
@@ -55,6 +55,25 @@ def valid_publication_database(database: str) -> bool:
     return bool(database) and display_label(CollectorRead, "database", database) == database
 
 
+type ExtendedStatsSource = Literal["direct", "helper", "failed"]
+
+
+def extended_stats_sources(target_id: str | UUID) -> dict[str, ExtendedStatsSource]:
+    """Latest full scan, including databases that emitted no relation snapshots."""
+    inventory = (
+        MonitoringSnapshot.objects.filter(target_id=target_id, source="database_inventory")
+        .values_list("data", flat=True)
+        .first()
+    )
+    sources: dict[str, ExtendedStatsSource] = {}
+    for name, member in (inventory or {}).items():
+        if {"extended_stats", "column_stats"}.intersection(member.get("failed_collectors", ())):
+            sources[name] = "failed"
+        elif member.get("extended_stats_via_helper") is not None:
+            sources[name] = "helper" if member["extended_stats_via_helper"] else "direct"
+    return sources
+
+
 def record_reads(
     target_id: str | UUID,
     envelope: IngestEnvelope,
@@ -94,6 +113,9 @@ def record_reads(
                     multixact_age=member.multixact_age,
                     connection_limit=member.connection_limit,
                     failed_collectors=list(member.failed_collectors),
+                    extended_stats_via_helper=member.extended_stats_via_helper
+                    if member.HasField("extended_stats_via_helper")
+                    else None,
                     timescale_installed=member.timescale_installed
                     if member.HasField("timescale_installed")
                     else None,
