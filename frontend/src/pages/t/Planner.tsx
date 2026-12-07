@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Play, RotateCcw } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { Play, RotateCcw } from 'lucide-react';
 
 import { CardStack } from '@/components/common/CardStack';
 import { DetailCard } from '@/components/common/DetailCard';
 import { FormMessage } from '@/components/common/FormMessage';
+import { RetryMessage } from '@/components/common/RetryMessage';
+import { Spinner } from '@/components/common/Spinner';
 import { PageHeader } from '@/components/common/PageHeader';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { useTimeRange } from '@/contexts/TimeRangeContext';
-import { plannerCatalog, useListDatabases, useStatementDetail } from '@/lib/generated/collection/collection';
+import { getIndexReplay, plannerCatalog, useListDatabases, useStatementDetail } from '@/lib/generated/collection/collection';
 import { useGetTarget } from '@/lib/generated/targets/targets';
 import type { PlannerCatalogOut } from '@/lib/generated/models';
 import { PlanExplorer } from './planner/PlanExplorer';
@@ -27,15 +30,60 @@ interface Baseline {
   request: Record<string, unknown>;
 }
 
+interface AdvisorExperiment {
+  version: number;
+  base: Baseline;
+  relations: ExperimentRelation[];
+  scenario: PlanResult;
+}
+
 export default function PlannerPage() {
   const { targetId = '', fingerprint } = useParams();
   const [search] = useSearchParams();
   const database = search.get('db') || '';
-  return <Experiment key={JSON.stringify([targetId, fingerprint, database])}
+  const { t } = useTranslation();
+  const recommendation = search.get('recommendation');
+  const evidence = search.get('evidence');
+  const experiment = useQuery({
+    queryKey: ['recommendation-replay', targetId, recommendation, fingerprint, database, evidence],
+    enabled: !!recommendation && !!fingerprint, retry: false, staleTime: 300_000,
+    queryFn: async ({ signal }): Promise<AdvisorExperiment> => {
+      const capture = await getIndexReplay(targetId, recommendation!, fingerprint!, { signal });
+      const { catalog, change, sql } = capture;
+      if (!catalog.version || database !== capture.database) throw new Error(t('recommendations.unavailable'));
+      const asOf = Date.parse(capture.as_of);
+      if (evidence && Date.parse(evidence) !== asOf) throw new Error(t('recommendations.updatedEvidence'));
+      const worker = new PlannerWorker();
+      signal.throwIfAborted();
+      const stop = () => worker.stop();
+      signal.addEventListener('abort', stop, { once: true });
+      try {
+        const request = { sql, mode: 'generic' };
+        const plan = await worker.request<PlanResult>(catalog.version, { ...request, snapshot: snapshot(catalog.relations, catalog.settings, asOf) });
+        const relations: ExperimentRelation[] = catalog.relations.map(r => {
+          if (r.name !== capture.relation || r.schema_name !== capture.schema_name) return r;
+          const indexes: ExperimentIndex[] = r.indexes.filter(i => !change.omit?.includes(i.name));
+          if (change.create_sql) indexes.push({ name: change.index_name, columns: change.keys, definition: change.create_sql, candidate: true });
+          return { ...r, indexes };
+        });
+        const scenario = await worker.request<PlanResult>(catalog.version, { ...request, snapshot: snapshot(relations, catalog.settings, asOf),
+          hypothetical_indexes: hypotheticalIndexes(relations) });
+        return { version: catalog.version, base: { plan, sourceSql: sql, asOf, catalog, request }, scenario, relations };
+      } finally { signal.removeEventListener('abort', stop); stop(); }
+    },
+  });
+  if (recommendation && fingerprint && !experiment.data) {
+    if (experiment.isError) return <>
+      <RetryMessage text={experiment.error.message} onRetry={() => void experiment.refetch()} />
+      <Link to={`/t/${targetId}/indexes/recommendations/${recommendation}`}>{t('recommendations.viewRecommendation')}</Link>
+    </>;
+    return <Spinner label={t('recommendations.replaying')} />;
+  }
+  return <Experiment key={JSON.stringify([targetId, fingerprint, database, recommendation, evidence])} initial={experiment.data}
     targetId={targetId} fingerprint={fingerprint ?? ''} database={database} />;
 }
 
-function Experiment({ targetId, fingerprint, database }: { targetId: string; fingerprint: string; database: string }) {
+function Experiment({ targetId, fingerprint, database, initial }: { targetId: string; fingerprint: string; database: string; initial: AdvisorExperiment | undefined }) {
   const { t } = useTranslation();
   const { params } = useTimeRange('metrics');
   const target = useGetTarget(targetId).data;
@@ -45,10 +93,10 @@ function Experiment({ targetId, fingerprint, database }: { targetId: string; fin
   const [dbEdit, setDb] = useState<string>();
   const db = dbEdit ?? (database || statement.data?.databases[0]?.database || dbs?.items[0]?.database || '');
   const major = Number(target?.server_version?.match(/\b(\d+)(?=\.|\b|beta\d|rc\d|devel)/i)?.[1]);
-  const [versionEdit, setVersion] = useState<number>();
+  const [versionEdit, setVersion] = useState<number | undefined>(initial?.version);
   const version = versionEdit ?? (major || 19);
   const [kind, setKind] = useState<'sql' | 'explain'>('sql');
-  const [sqlEdit, setSql] = useState<string>();
+  const [sqlEdit, setSql] = useState<string | undefined>(initial?.base.sourceSql);
   const [observed, setObserved] = useState('');
   const [matchingSql, setMatchingSql] = useState<{ embedded: string | undefined; value: string }>();
   const embeddedSql = useMemo(() => {
@@ -68,9 +116,9 @@ function Experiment({ targetId, fingerprint, database }: { targetId: string; fin
   const [bindings, setBindings] = useState('');
   const [bindingError, setBindingError] = useState('');
   const bindingInput = useRef<HTMLInputElement>(null);
-  const [base, setBase] = useState<Baseline>();
-  const [relations, setRelations] = useState<ExperimentRelation[]>([]);
-  const [scenario, setScenario] = useState<PlanResult>();
+  const [base, setBase] = useState<Baseline | undefined>(initial?.base);
+  const [relations, setRelations] = useState<ExperimentRelation[]>(initial?.relations ?? []);
+  const [scenario, setScenario] = useState<PlanResult | undefined>(initial?.scenario);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [worker] = useState(() => new PlannerWorker());
@@ -191,12 +239,11 @@ function Experiment({ targetId, fingerprint, database }: { targetId: string; fin
   const delta = scenarioRoot && root ? (scenarioRoot['Total Cost'] ?? 0) - (root['Total Cost'] ?? 0) : null;
   const hasChanges = base && relations.some((rel, i) => rel !== base.catalog.relations[i] && JSON.stringify(rel) !== JSON.stringify(base.catalog.relations[i]));
   const warnings = [...new Set([...(base?.catalog.warnings ?? []), ...(scenario ?? base?.plan)?.warnings ?? []])];
-  const queryLink = '/t/' + targetId + '/queries' + (fingerprint ? '/' + fingerprint : '') + (db ? '?db=' + encodeURIComponent(db) : '');
 
   return <>
-    <PageHeader title={t('planner.title')} actions={<Link className="btn btn-sm btn-outline-secondary" to={queryLink}>
-      <ArrowLeft size={14} aria-hidden="true" /> {fingerprint ? t('planner.backQuery') : t('nav.queries')}
-    </Link>} />
+    <PageHeader title={<span className="d-inline-flex align-items-center gap-2">
+      {t('planner.title')} <span className="d-inline-flex fs-6"><StatusBadge tone="info">{t('common.beta')}</StatusBadge></span>
+    </span>} />
     <CardStack>
       <DetailCard title={t('planner.input')} actions={<div className="btn-group btn-group-sm">
         {(['sql', 'explain'] as const).map(k => <button key={k} type="button" aria-pressed={kind === k}

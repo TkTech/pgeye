@@ -182,6 +182,7 @@ async def test_collection_target_hidden_across_orgs(
         schema_name="public",
         relation="users",
         index_name="users_pkey",
+        recommendation_id=uuid.uuid4(),
         fingerprint="99",
         pid=123,
         started=1_700_000_000,

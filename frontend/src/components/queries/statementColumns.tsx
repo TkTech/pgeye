@@ -1,9 +1,8 @@
-import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import type { StatementRow } from '@/lib/generated/models';
 import type { Column } from '@/components/common/DataTable';
-import { HighlightedSql } from '@/components/common/HighlightedSql';
+import { QueryLink } from './QueryLink';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { fmtBytes, fmtCompact, fmtMs, fmtPct } from '@/lib/format';
 import { versus } from '@/lib/versus';
@@ -22,24 +21,8 @@ export function useStatementColumns({
       id: 'query',
       header: t('queries.cols.query'),
       cell: (r) => (
-        <Link
-          to={`/t/${targetId}/queries/${r.fingerprint}?db=${encodeURIComponent(r.database)}`}
-          className="text-decoration-none"
-        >
-          <code
-            className="small d-inline-block text-truncate"
-            style={{ maxWidth: scoped ? 460 : 540 }}
-            title={r.query_text}
-          >
-            {r.fingerprint === '0' ? (
-              t('queries.labels.unknown')
-            ) : r.query_text ? (
-              <HighlightedSql text={r.query_text} maxChars={300} />
-            ) : (
-              '…'
-            )}
-          </code>
-        </Link>
+        <QueryLink targetId={targetId} database={r.database} fingerprint={r.fingerprint}
+          sql={r.query_text} compact={scoped} />
       ),
     },
     {

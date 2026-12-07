@@ -21,6 +21,7 @@ for module in (
     "vacuum",
     "xmin",
     "planner",
+    "index_recommendations",
 ):
     import_module(f".{module}", __name__)
 

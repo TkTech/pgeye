@@ -75,6 +75,22 @@ class Finding(models.Model):
         return f"{self.rule_key}:{self.subject or self.target_id}"
 
 
+class IndexRecommendationEvidence(models.Model):
+    """Replay inputs retained and pruned with the finding that used them."""
+
+    if TYPE_CHECKING:
+        finding_id: UUID
+
+    finding = models.OneToOneField(Finding, primary_key=True, on_delete=models.CASCADE)
+    queries = models.JSONField()
+    warnings = models.JSONField()
+    catalogs = models.JSONField()
+    catalog_by_query = models.JSONField()
+
+    def __str__(self) -> str:
+        return f"Index recommendation evidence for {self.finding_id}"
+
+
 class FindingIgnore(models.Model):
     """A durable "don't tell me about this again" for one subject.
 

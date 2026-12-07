@@ -46,6 +46,10 @@ QUERIES = (
 )
 ROWS = (820_000, 390_000, 65_000, 2_600_000, 195_000, 740_000)
 UPDATE_ORDER = 7
+LOOKUPS = (
+    ("shipments", "SELECT status FROM public.shipments WHERE tracking_number = $1"),
+    ("payments", "SELECT amount FROM public.payments WHERE order_id = $1"),
+)
 UPDATE_ORDER_SQL = "UPDATE orders SET status = $1 WHERE id = $2"
 FINE_FROM = 1080
 
@@ -249,6 +253,7 @@ def add_catalog(batch: IngestEnvelope, stamp: int, *, baseline: bool = False) ->
         *QUERIES,
         ("orders", UPDATE_ORDER_SQL),
         ("orders", "SELECT count(*) FROM public.orders WHERE status = $1"),
+        *LOOKUPS,
     )
     for fingerprint, (table, sql) in enumerate(statements, 1):
         entry = batch.statement_dictionary.add(fingerprint=fingerprint, normalized_text=sql)
@@ -351,6 +356,18 @@ def add_statements(
             shared_blks_read=totals[i, "reads"],
             shared_blks_hit=count * 75,
             blk_read_time_ms=totals[i, "reads"] * 0.31,
+        )
+    for fingerprint, _ in enumerate(LOOKUPS, UPDATE_ORDER + 2):
+        totals[fingerprint, "calls"] += max(1, int(volume * 4))
+        count = totals[fingerprint, "calls"]
+        batch.statements.add(
+            sampled_at_unix_micros=stamp,
+            database=DB,
+            username="shop",
+            fingerprint=fingerprint,
+            calls=count,
+            total_exec_time_ms=count * 18,
+            rows=count,
         )
     return calls
 
@@ -900,6 +917,7 @@ class Command(BaseCommand):
             ingest_token_hash=generate_ingest_token()[1],
         )
         populate(target, end)
+        target.refresh_from_db()
         evaluate_target(target, now=end, notify=False)
         if not Finding.objects.filter(
             target=target, rule_key="storage.sequence_exhaustion", status=Finding.Status.OPEN

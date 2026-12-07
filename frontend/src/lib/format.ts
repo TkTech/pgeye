@@ -8,6 +8,9 @@ const pctFmt = new Intl.NumberFormat(undefined, {
   maximumFractionDigits: 1,
 });
 
+const costFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+export const fmtCost = (value: number) => costFormat.format(value);
+
 export function fmtInt(value: number | null | undefined): string {
   if (value === null || value === undefined) return '-';
   return intFull.format(value);
