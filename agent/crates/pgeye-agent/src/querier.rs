@@ -656,6 +656,8 @@ mod tests {
             schema: "public".to_string(),
             relation: relation.to_string(),
             via_helper: true,
+            extended_statistics: Vec::new(),
+            extended_stats_via_helper: Some(true),
             columns: vec![proto::ColumnStat {
                 name: "id".to_string(),
                 inherited: false,

@@ -598,6 +598,7 @@ def _upsert_column_stats(
 ) -> int:
     """Update planner statistics only for relations with a current snapshot."""
     by_key: dict[tuple[str, str, str], RelationColumnStats] = {}
+    successful: dict[tuple[str, str, str], RelationColumnStats] = {}
     for s in snapshots:
         total = len(s.columns)
         truncated = max(0, total - MAX_COLUMNS_PER_RELATION)
@@ -609,14 +610,37 @@ def _upsert_column_stats(
                 s.relation,
                 truncated,
             )
-        by_key[(s.database, s.schema, s.relation)] = RelationColumnStats(
+        key = s.database, s.schema, s.relation
+        stamp = _ts_required(s.sampled_at_unix_micros, received_at)
+        has_extended = s.HasField("extended_stats_via_helper")
+        row = RelationColumnStats(
             target_id=target_id,
-            sampled_at=_ts_required(s.sampled_at_unix_micros, received_at),
+            sampled_at=stamp,
+            extended_sampled_at=stamp if has_extended else None,
             database=s.database,
             schema=s.schema,
             relation=s.relation,
             via_helper=s.via_helper,
             columns_truncated=truncated,
+            extended_statistics=[
+                {
+                    "columns": list(stat.columns),
+                    "inherited": stat.inherited,
+                    "ndistinct": [
+                        {"columns": list(item.columns), "count": item.count}
+                        for item in stat.ndistinct
+                    ],
+                    "dependencies": [
+                        {
+                            "determinants": list(dep.determinants),
+                            "dependent": dep.dependent,
+                            "degree": dep.degree,
+                        }
+                        for dep in stat.dependencies
+                    ],
+                }
+                for stat in (s.extended_statistics if has_extended else ())
+            ],
             columns=[
                 {
                     "name": c.name,
@@ -632,21 +656,42 @@ def _upsert_column_stats(
                 for c in s.columns[:MAX_COLUMNS_PER_RELATION]
             ],
         )
-    rows = _current_relation_rows(RelationColumnStats, target_id, by_key)
-    if not rows:
-        return 0
-    RelationColumnStats.objects.bulk_create(
-        rows,
-        update_conflicts=True,
-        unique_fields=["target", "database", "schema", "relation"],
-        update_fields=[
-            "sampled_at",
-            "columns",
-            "columns_truncated",
-            "via_helper",
-        ],
-    )
-    return len(rows)
+        if key not in by_key or by_key[key].sampled_at <= stamp:
+            by_key[key] = row
+        if has_extended and (key not in successful or successful[key].sampled_at <= stamp):
+            successful[key] = row
+
+    # Ingest holds the target lock. Compare each component with its own last
+    # successful read so a delayed sample can fill a gap after a partial scan.
+    stored = {
+        (db, schema, name): (scalar_at, extended_at)
+        for db, schema, name, scalar_at, extended_at in RelationColumnStats.objects.filter(
+            target_id=target_id,
+            database__in={db for db, _, _ in by_key},
+            relation__in={name for _, _, name in by_key},
+        ).values_list("database", "schema", "relation", "sampled_at", "extended_sampled_at")
+    }
+    groups: dict[tuple[str, ...], list[RelationColumnStats]] = {}
+    for key, row in by_key.items():
+        scalar_at, extended_at = stored.get(key, (None, None))
+        fields: tuple[str, ...] = ()
+        if scalar_at is None or scalar_at <= row.sampled_at:
+            fields = ("sampled_at", "columns", "columns_truncated", "via_helper")
+        extended = successful.get(key)
+        if extended and (extended_at is None or extended_at <= extended.sampled_at):
+            row.extended_statistics = extended.extended_statistics
+            row.extended_sampled_at = extended.sampled_at
+            fields += ("extended_statistics", "extended_sampled_at")
+        if fields:
+            groups.setdefault(fields, []).append(row)
+    for fields, group in groups.items():
+        RelationColumnStats.objects.bulk_create(
+            group,
+            update_conflicts=True,
+            unique_fields=["target", "database", "schema", "relation"],
+            update_fields=fields,
+        )
+    return sum(map(len, groups.values()))
 
 
 def _adapt_table_sample(tbl: pgeye_pb2.TableSample) -> TableCounters:

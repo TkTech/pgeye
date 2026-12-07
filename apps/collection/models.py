@@ -531,8 +531,7 @@ class RelationSchemaSnapshot(models.Model):
 
 class RelationColumnStats(models.Model):
     """Latest planner statistics for a relation. Statistics have a separate snapshot so ANALYZE
-    does not invalidate the schema hash. Store only the scalar fields collected by the
-    agent.
+    does not invalidate the schema hash.
     """
 
     target = models.ForeignKey(Target, on_delete=models.CASCADE, related_name="column_stats")
@@ -542,6 +541,8 @@ class RelationColumnStats(models.Model):
     relation = models.CharField(max_length=200)
 
     columns = models.JSONField(default=list, blank=True)
+    extended_statistics = models.JSONField(default=list, db_default=[], blank=True)
+    extended_sampled_at = models.DateTimeField(null=True)
     columns_truncated = models.IntegerField(default=0)
 
     via_helper = models.BooleanField(default=False)

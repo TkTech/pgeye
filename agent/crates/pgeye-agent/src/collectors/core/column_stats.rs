@@ -1,3 +1,5 @@
+pub(crate) mod extended;
+
 use std::collections::HashMap;
 
 use anyhow::Result;
@@ -31,16 +33,24 @@ pub(crate) const VALUE_BEARING_COLUMNS: [&str; 7] = [
 
 /// Use the same column allowlist for both the privileged helper and the local statistics view.
 fn build_sql(via_helper: bool) -> String {
-    if via_helper {
-        format!("SELECT {STATS_COLUMNS} FROM pgeye.get_column_stats()")
+    let source = if via_helper {
+        "pgeye.get_column_stats()"
     } else {
-        format!(
-            "SELECT {STATS_COLUMNS} FROM pg_catalog.pg_stats
-             WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
-               AND schemaname NOT LIKE 'pg_toast%'
-               AND schemaname NOT LIKE 'pg_temp%'"
-        )
-    }
+        "pg_catalog.pg_stats"
+    };
+    // A live table with no visible rows still has an authoritative empty
+    // snapshot. This also clears the last extended object after an agent restart.
+    format!(
+        "SELECT {STATS_COLUMNS}
+         FROM (SELECT n.nspname AS schemaname, c.relname AS tablename
+               FROM pg_catalog.pg_class c
+               JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+               WHERE c.relkind IN ('r', 'p', 'm', 'f')) relations
+         FULL JOIN {source} stats USING (schemaname, tablename)
+         WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
+           AND schemaname NOT LIKE 'pg_toast%'
+           AND schemaname NOT LIKE 'pg_temp%'"
+    )
 }
 
 #[derive(Default)]
@@ -72,8 +82,7 @@ impl Collector for ColumnStatsCollector {
 
     /// Stage changed planner statistics for delivery without reading sampled column values.
     async fn collect(&mut self, ctx: &mut CollectCtx<'_>) -> Result<usize> {
-        let dbname = ctx.database.unwrap_or("").to_string();
-        let snapshots = scan_column_stats(ctx, &dbname).await?;
+        let snapshots = scan_column_stats(ctx).await?;
         let mut emitted = 0usize;
         for snap in snapshots {
             let key = (
@@ -101,43 +110,66 @@ impl Collector for ColumnStatsCollector {
     }
 }
 
-/// Report full visibility only when a superuser owns the SECURITY DEFINER statistics helper.
-async fn helper_available(ctx: &CollectCtx<'_>) -> bool {
-    let row = ctx
+/// Only use helpers owned by a superuser that granted this role access.
+async fn available_helpers(ctx: &CollectCtx<'_>) -> Result<(bool, bool)> {
+    let rows = ctx
         .querier
-        .query_opt(
-            "SELECT p.prosecdef AND r.rolsuper
-             FROM pg_proc p
-             JOIN pg_namespace n ON n.oid = p.pronamespace
-             JOIN pg_roles r ON r.oid = p.proowner
-             WHERE n.nspname = 'pgeye'
-               AND p.proname = 'get_column_stats'
-               AND p.pronargs = 0",
+        .query(
+            "SELECT p.proname::text
+         FROM pg_catalog.pg_proc p
+         JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+         JOIN pg_catalog.pg_roles r ON r.oid = p.proowner
+         WHERE n.nspname = 'pgeye' AND p.pronargs = 0 AND p.prosecdef AND r.rolsuper
+           AND p.proname IN ('get_column_stats', 'get_extended_stats')
+           AND has_schema_privilege(n.oid, 'USAGE') AND has_function_privilege(p.oid, 'EXECUTE')",
             &[],
         )
-        .await;
-    matches!(row, Ok(Some(r)) if r.get::<_, Option<bool>>(0).unwrap_or(false))
+        .await?;
+    let mut scalar = false;
+    let mut extended = false;
+    for row in rows {
+        match row.get::<_, &str>(0) {
+            "get_column_stats" => scalar = true,
+            "get_extended_stats" => extended = true,
+            _ => {}
+        }
+    }
+    Ok((scalar, extended))
+}
+
+type RelationStats = HashMap<(String, String), proto::ColumnStatsSnapshot>;
+
+fn relation_snapshot<'a>(
+    stats: &'a mut RelationStats,
+    ctx: &CollectCtx<'_>,
+    schema: String,
+    table: String,
+    via_helper: bool,
+) -> &'a mut proto::ColumnStatsSnapshot {
+    stats
+        .entry((schema, table))
+        .or_insert_with_key(|(schema, relation)| proto::ColumnStatsSnapshot {
+            sampled_at_unix_micros: ctx.sampled_micros(),
+            database: ctx.database.unwrap_or_default().to_owned(),
+            schema: schema.clone(),
+            relation: relation.clone(),
+            via_helper,
+            ..Default::default()
+        })
 }
 
 /// Group planner statistics by relation and hash columns in a stable order.
-async fn scan_column_stats(
-    ctx: &CollectCtx<'_>,
-    dbname: &str,
-) -> Result<Vec<proto::ColumnStatsSnapshot>> {
-    let sampled_micros = ctx.sampled_micros();
-    let via_helper = helper_available(ctx).await;
-
+async fn scan_column_stats(ctx: &mut CollectCtx<'_>) -> Result<Vec<proto::ColumnStatsSnapshot>> {
+    let (via_helper, extended_helper) = available_helpers(ctx).await?;
     let rows = ctx.querier.query(&build_sql(via_helper), &[]).await?;
 
-    let mut by_rel: HashMap<(String, String), proto::ColumnStatsSnapshot> = HashMap::new();
+    let mut by_rel = RelationStats::new();
     for row in rows {
-        let (schema, relation, name) = match (
-            row.try_get::<_, Option<String>>(0),
-            row.try_get::<_, Option<String>>(1),
-            row.try_get::<_, Option<String>>(2),
-        ) {
-            (Ok(Some(s)), Ok(Some(r)), Ok(Some(n))) => (s, r, n),
-            _ => continue,
+        let schema = row.try_get(0)?;
+        let relation = row.try_get(1)?;
+        let entry = relation_snapshot(&mut by_rel, ctx, schema, relation, via_helper);
+        let Some(name) = row.try_get(2)? else {
+            continue;
         };
         // pg_stats.inherited is nullable on some versions when the relation
         // is not part of an inheritance tree; absent means "own stats".
@@ -161,16 +193,6 @@ async fn scan_column_stats(
             .unwrap_or(0.0);
         let correlation: Option<f32> = row.try_get::<_, Option<f32>>(7).ok().flatten();
 
-        let entry = by_rel
-            .entry((schema.clone(), relation.clone()))
-            .or_insert_with(|| proto::ColumnStatsSnapshot {
-                sampled_at_unix_micros: sampled_micros,
-                database: dbname.to_string(),
-                schema,
-                relation,
-                columns: Vec::new(),
-                via_helper,
-            });
         entry.columns.push(proto::ColumnStat {
             name,
             inherited,
@@ -180,6 +202,42 @@ async fn scan_column_stats(
             correlation: correlation.unwrap_or(0.0),
             has_correlation: correlation.is_some(),
         });
+    }
+
+    if ctx.caps.pg_version.0 >= 14 {
+        let source = match extended::collect(ctx, extended_helper).await {
+            Ok(objects) => {
+                for ((schema, table, _, _), stat) in objects {
+                    relation_snapshot(&mut by_rel, ctx, schema, table, via_helper)
+                        .extended_statistics
+                        .push(stat);
+                }
+                Some(extended_helper)
+            }
+            Err(error) => {
+                tracing::warn!(database = ctx.database, %error, "extended statistics collection failed");
+                None
+            }
+        };
+        for snapshot in by_rel.values_mut() {
+            snapshot.extended_stats_via_helper = source;
+        }
+        if let Some(member) = ctx
+            .envelope
+            .database_inventory
+            .as_mut()
+            .and_then(|inventory| {
+                inventory
+                    .databases
+                    .iter_mut()
+                    .find(|db| Some(db.name.as_str()) == ctx.database)
+            })
+        {
+            member.extended_stats_via_helper = source;
+            if source.is_none() {
+                member.failed_collectors.push("extended_stats".into());
+            }
+        }
     }
 
     let mut out: Vec<proto::ColumnStatsSnapshot> = by_rel.into_values().collect();

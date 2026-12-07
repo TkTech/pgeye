@@ -4,6 +4,7 @@
  * pgeye API
  * OpenAPI spec version: 1.0.0
  */
+import type { StatsCoverageOutExtendedStatsSources } from './statsCoverageOutExtendedStatsSources';
 
 /**
  * Coverage of planner statistics across relations with columns. Permissions can limit the
@@ -17,5 +18,6 @@ export interface StatsCoverageOut {
   columns_total: number;
   columns_analyzed: number;
   via_helper: boolean;
+  extended_stats_sources: StatsCoverageOutExtendedStatsSources;
   stats_sampled_at: string | null;
 }

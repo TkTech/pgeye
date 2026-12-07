@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from django.test import AsyncClient
 
 
-async def test_planner_catalog_scopes_relations_and_only_returns_scalar_stats(
+async def test_planner_catalog_scopes_relations_and_excludes_sampled_values(
     authed_client: AsyncClient, target: Target
 ) -> None:
     now = timezone.now()
@@ -31,7 +31,10 @@ async def test_planner_catalog_scopes_relations_and_only_returns_scalar_stats(
             schema=schema,
             relation="orders",
             sampled_at=now,
-            columns=[{"name": "id", "data_type": "bigint", "nullable": False}],
+            columns=[
+                {"name": name, "data_type": "bigint", "nullable": False}
+                for name in ("id", "account")
+            ],
         )
     ident = await RelationIdentity.objects.acreate(
         target=target, database="shop", schema="sales", relation="orders"
@@ -50,6 +53,16 @@ async def test_planner_catalog_scopes_relations_and_only_returns_scalar_stats(
         schema="sales",
         relation="orders",
         sampled_at=now,
+        extended_statistics=[
+            {
+                "columns": ["id", "account"],
+                "inherited": False,
+                "ndistinct": [{"columns": ["id", "account"], "count": 100}],
+                "dependencies": [{"determinants": ["id"], "dependent": "account", "degree": 0.8}],
+                "most_common_vals": ["private sample"],
+            },
+            {"columns": ["id", "dropped_column"]},
+        ],
         columns=[
             {
                 "name": "id",
@@ -69,6 +82,11 @@ async def test_planner_catalog_scopes_relations_and_only_returns_scalar_stats(
     assert (relation["schema_name"], relation["rows"], relation["pages"]) == ("sales", 2000, 64)
     assert relation["all_visible_pages"] == 10
     assert relation["columns"][0]["n_distinct"] == -1
+    (stats,) = relation["extended_statistics"]
+    assert stats["ndistinct"] == [{"columns": ["id", "account"], "count": 100}]
+    assert stats["dependencies"] == [
+        {"determinants": ["id"], "dependent": "account", "degree": 0.8}
+    ]
     assert b"private sample" not in response.content
     assert b"most_common_vals" not in response.content
     names = await authed_client.get(
@@ -84,7 +102,7 @@ async def test_planner_catalog_scopes_relations_and_only_returns_scalar_stats(
     columns = await authed_client.get(
         endpoint, {"database": "shop", "schema_name": "sales", "table": "orders"}
     )
-    assert columns.json()["tables"][0]["columns"] == ["id"]
+    assert columns.json()["tables"][0]["columns"] == ["id", "account"]
     await authed_client.alogout()
     unauthorized = await authed_client.post(url, payload, content_type="application/json")
     assert unauthorized.status_code in (401, 403)

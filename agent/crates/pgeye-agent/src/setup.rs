@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 
+use crate::collectors::core::column_stats::extended;
 use crate::config::Config;
 use crate::orchestrator::target_databases;
 use crate::pool::{build_pool, build_tls, DbFilter};
@@ -61,12 +62,17 @@ pub async fn print_setup_sql(cfg: &Config) -> Result<()> {
             println!("\n\\connect {}", connect_args(db)?);
             println!("CREATE SCHEMA IF NOT EXISTS pgeye;");
             println!("GRANT USAGE ON SCHEMA pgeye TO {quoted_role};");
+            println!("BEGIN;");
             println!("{COLUMN_STATS_FN}");
             // Default EXECUTE on a new function is PUBLIC. Left as-is, any
             // local role could call a SECURITY DEFINER function and read
             // statistics for tables it cannot otherwise see.
             println!("REVOKE ALL ON FUNCTION pgeye.get_column_stats() FROM PUBLIC;");
             println!("GRANT EXECUTE ON FUNCTION pgeye.get_column_stats() TO {quoted_role};");
+            println!("{}", extended::helper_sql());
+            println!("REVOKE ALL ON FUNCTION pgeye.get_extended_stats() FROM PUBLIC;");
+            println!("GRANT EXECUTE ON FUNCTION pgeye.get_extended_stats() TO {quoted_role};");
+            println!("COMMIT;");
         }
     }
     Ok(())
