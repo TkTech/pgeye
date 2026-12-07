@@ -103,7 +103,82 @@ impl<'a> Querier<'a> {
     }
 }
 
-/// Remove literals and comments before exporting SQL. Return empty text if normalization fails.
+// PostgreSQL's MaxTupleAttributeNumber is the upper bound even for SELECT *.
+const MAX_SELECT_LIST_POSITION: i64 = 1664;
+
+fn record_select_list_positions(
+    parsed: &pg_query::ParseResult,
+    offset: usize,
+    positions: &mut HashSet<usize>,
+) {
+    use serde_json::Value;
+
+    // The crate's nodes() visitor skips LIMIT, VALUES, and other subtrees. Walk
+    // the complete raw AST and only inspect grouping and sorting on SelectStmt.
+    let Ok(tree) = serde_json::to_value(&parsed.protobuf.stmts) else {
+        return;
+    };
+    let mut pending = vec![(&tree, false)];
+    while let Some((value, is_select)) = pending.pop() {
+        match value {
+            Value::Array(items) => pending.extend(items.iter().map(|item| (item, false))),
+            Value::Object(fields) => {
+                if is_select {
+                    let groups = value["group_clause"].as_array().into_iter().flatten();
+                    let sorts = value["sort_clause"].as_array().into_iter().flatten();
+                    let sort_exprs = sorts.filter_map(|sort| sort.pointer("/node/SortBy/node"));
+                    for expr in groups.chain(sort_exprs) {
+                        let Some(c) = expr.pointer("/node/AConst") else {
+                            continue;
+                        };
+                        let n = c.pointer("/val/Ival/ival").and_then(Value::as_i64);
+                        if matches!(n, Some(1..=MAX_SELECT_LIST_POSITION)) {
+                            if let Some(loc) = c["location"].as_u64() {
+                                positions.insert(offset + loc as usize);
+                            }
+                        }
+                    }
+                }
+                for (field, child) in fields {
+                    // A set operation stores both SELECT operands without a node tag.
+                    let child_is_select = field == "SelectStmt"
+                        || (is_select && matches!(field.as_str(), "larg" | "rarg"));
+                    pending.push((child, child_is_select));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn select_list_positions(sql: &str, tokens: &[pg_query::protobuf::ScanToken]) -> HashSet<usize> {
+    use pg_query::protobuf::Token;
+
+    let mut positions = HashSet::new();
+    if !tokens
+        .iter()
+        .any(|t| matches!(t.token(), Token::GroupP | Token::Order))
+    {
+        return positions;
+    }
+    if let Ok(parsed) = pg_query::parse(sql, 0) {
+        record_select_list_positions(&parsed, 0, &mut positions);
+    } else if let Ok(statements) = pg_query::split_with_scanner(sql) {
+        // Normalization can leave one statement unparseable (e.g. NOTIFY jobs, $1).
+        // The scanner returns borrowed slices, so their byte offsets are exact.
+        for stmt in statements {
+            if stmt.len() != sql.len() {
+                if let Ok(parsed) = pg_query::parse(stmt, 0) {
+                    let offset = stmt.as_ptr() as usize - sql.as_ptr() as usize;
+                    record_select_list_positions(&parsed, offset, &mut positions);
+                }
+            }
+        }
+    }
+    positions
+}
+
+/// Remove data literals and comments before exporting SQL. Return empty text if normalization fails.
 pub fn normalize_sql(raw: &str) -> String {
     if raw.is_empty() {
         return String::new();
@@ -119,9 +194,13 @@ pub fn normalize_sql(raw: &str) -> String {
             };
             let mut out = String::with_capacity(normalized.len());
             let mut start = 0;
-            for t in scan.tokens {
+            // Most normalized statements have no surviving integer tokens.
+            let positions =
+                std::cell::LazyCell::new(|| select_list_positions(&normalized, &scan.tokens));
+            for t in &scan.tokens {
                 let replacement = match t.token() {
                     Token::SqlComment | Token::CComment => " ",
+                    Token::Iconst if positions.contains(&(t.start as usize)) => continue,
                     Token::Iconst | Token::Fconst => "?",
                     Token::Sconst | Token::Usconst | Token::Bconst | Token::Xconst => "'?'",
                     _ => continue,
@@ -351,6 +430,78 @@ mod tests {
         let out = normalize_sql("INSERT INTO logs (ssn) VALUES (123456789)");
         assert!(!out.contains("123456789"), "got: {out}");
     }
+    #[test]
+    fn dictionary_preserves_select_list_positions() {
+        let mut cache = FingerprintCache::default();
+        cache.intern(
+            "WITH x AS (SELECT a, b FROM café WHERE a > 12345 GROUP BY 1, 2)
+             SELECT a, b FROM x ORDER BY 2 DESC NULLS LAST, 1",
+        );
+        let entries = cache.pending_entries();
+        assert_eq!(
+            entries[0].normalized_text,
+            "WITH x AS (SELECT a, b FROM café WHERE a > $1 GROUP BY 1, 2)
+             SELECT a, b FROM x ORDER BY 2 DESC NULLS LAST, 1"
+        );
+    }
+
+    #[test]
+    fn preserving_positions_does_not_expose_other_numbers() {
+        let sql = "CREATE TABLE t (a int DEFAULT 2, b int); SELECT a, b FROM t ORDER BY 2";
+        assert_eq!(
+            normalize_sql(sql),
+            "CREATE TABLE t (a int DEFAULT ?, b int); SELECT a, b FROM t ORDER BY 2"
+        );
+    }
+
+    #[test]
+    fn preserves_positions_inside_wrappers_and_nested_expressions() {
+        for (sql, expected) in [
+            (
+                "PREPARE p AS SELECT a FROM t GROUP BY 1",
+                "PREPARE p AS SELECT a FROM t GROUP BY 1",
+            ),
+            (
+                "DECLARE c CURSOR FOR SELECT a, b FROM t ORDER BY 2",
+                "DECLARE c CURSOR FOR SELECT a, b FROM t ORDER BY 2",
+            ),
+            (
+                "INSERT INTO t(a) VALUES ((SELECT b FROM u ORDER BY 1 LIMIT 1))",
+                "INSERT INTO t(a) VALUES ((SELECT b FROM u ORDER BY 1 LIMIT $1))",
+            ),
+            (
+                "SELECT a FROM t LIMIT (SELECT n FROM cfg ORDER BY 1 LIMIT 1)",
+                "SELECT a FROM t LIMIT (SELECT n FROM cfg ORDER BY 1 LIMIT $1)",
+            ),
+            (
+                "(SELECT a FROM t GROUP BY 1) UNION (SELECT b FROM u GROUP BY 1) ORDER BY 1",
+                "(SELECT a FROM t GROUP BY 1) UNION (SELECT b FROM u GROUP BY 1) ORDER BY 1",
+            ),
+        ] {
+            assert_eq!(normalize_sql(sql), expected);
+        }
+    }
+
+    #[test]
+    fn mixed_batch_keeps_positions_after_unparseable_normalized_statement() {
+        assert_eq!(
+            normalize_sql("NOTIFY jobs, 'café; privé'; SELECT a FROM t ORDER BY 1"),
+            "NOTIFY jobs, $1; SELECT a FROM t ORDER BY 1"
+        );
+    }
+
+    #[test]
+    fn only_plausible_select_list_positions_survive() {
+        assert_eq!(
+            normalize_sql("SELECT * FROM t ORDER BY 1664, 1665, 123456789"),
+            "SELECT * FROM t ORDER BY 1664, ?, ?"
+        );
+        assert_eq!(
+            normalize_sql("CREATE VIEW v AS SELECT array_agg(b ORDER BY 7), rank() OVER (ORDER BY 9) FROM t ORDER BY 1"),
+            "CREATE VIEW v AS SELECT array_agg(b ORDER BY ?), rank() OVER (ORDER BY ?) FROM t ORDER BY 1"
+        );
+    }
+
     /// Check that the dictionary omits the message payload from a NOTIFY statement.
     #[test]
     fn fingerprint_dictionary_scrubs_notify_payloads() {
