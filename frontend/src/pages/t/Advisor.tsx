@@ -395,7 +395,9 @@ function FindingCard({ finding, expanded, onToggle, onIgnore, onUnignore, busy, 
         <div className="flex-grow-1 min-w-0">
           <div className="d-flex align-items-center gap-2 flex-wrap">
             <LevelBadge level={finding.level} resolved={isResolved} />
-            <span className="fw-medium">{finding.title}</span>
+            {finding.rule_key === 'index.recommendation' ?
+              <Link className="fw-medium" to={`/t/${finding.target_id}/indexes/recommendations/${finding.id}`}>{finding.title}</Link>
+              : <span className="fw-medium">{finding.title}</span>}
           </div>
           <div className="small text-secondary mt-1">
             {showTarget && <Link className="me-2" to={`/t/${finding.target_id}/advisor?finding=${finding.id}`}>{finding.target_name}</Link>}

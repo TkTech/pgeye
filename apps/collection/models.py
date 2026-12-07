@@ -54,6 +54,8 @@ class Annotation(models.Model):
 
 
 class StatementText(models.Model):
+    TRUNCATION_MARKER = " /* truncated */"
+
     target = models.ForeignKey(Target, on_delete=models.CASCADE, related_name="statement_texts")
     fingerprint = models.BigIntegerField()
     query_text = models.TextField()

@@ -1,10 +1,11 @@
-import { useMemo, type ComponentProps } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, type ComponentProps } from 'react';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 
 import { listIndexes, useIndexSummary } from '@/lib/generated/collection/collection';
 import type { IndexInsightRow, IndexSummaryOut } from '@/lib/generated/models';
+import { RecommendationsCard } from './indexes/RecommendationsCard';
 import { CardStack } from '@/components/common/CardStack';
 import { PageHeader } from '@/components/common/PageHeader';
 import { DataTable, type Column, type SortState } from '@/components/common/DataTable';
@@ -28,6 +29,10 @@ type BadgeTone = NonNullable<ComponentProps<typeof StatusBadge>['tone']>;
 
 export default function IndexesPage() {
   const { t } = useTranslation();
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash === '#index-recommendations') document.getElementById('index-recommendations')?.scrollIntoView();
+  }, [hash]);
   const { targetId = '' } = useParams<{ targetId: string }>();
   const [params, setParams] = useSearchParams();
   const { params: timeParams, window: rangeLabel, compareUntil } = useTimeRange('full');
@@ -375,6 +380,7 @@ export default function IndexesPage() {
             caption={t('indexes.title')}
           />
         </DetailCard>
+        <RecommendationsCard target={targetId} />
       </CardStack>
     </>
   );

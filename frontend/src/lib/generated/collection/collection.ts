@@ -46,6 +46,9 @@ import type {
   HypertablesOut,
   IndexDetailOut,
   IndexDetailParams,
+  IndexRecommendationDetail,
+  IndexRecommendationsOut,
+  IndexReplayOut,
   IndexSummaryOut,
   IndexSummaryParams,
   IndexUsageSeriesOut,
@@ -6976,6 +6979,330 @@ export function usePlannerCompletions<TData = Awaited<ReturnType<typeof plannerC
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getPlannerCompletionsQueryOptions(targetId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+export const getListIndexRecommendationsUrl = (targetId: string,) => {
+
+
+
+
+  return `/api/collection/${encodeURIComponent(String(targetId))}/index-recommendations`
+}
+
+/**
+ * @summary List Index Recommendations
+ */
+export const listIndexRecommendations = async (targetId: string, options?: RequestInit): Promise<IndexRecommendationsOut> => {
+
+  return pgeyeFetch<IndexRecommendationsOut>(getListIndexRecommendationsUrl(targetId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListIndexRecommendationsQueryKey = (targetId: string,) => {
+    return [
+    `/api/collection/${targetId}/index-recommendations`
+    ] as const;
+    }
+
+
+export const getListIndexRecommendationsQueryOptions = <TData = Awaited<ReturnType<typeof listIndexRecommendations>>, TError = unknown>(targetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listIndexRecommendations>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListIndexRecommendationsQueryKey(targetId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listIndexRecommendations>>> = ({ signal }) => listIndexRecommendations(targetId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: targetId !== null && targetId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listIndexRecommendations>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListIndexRecommendationsQueryResult = NonNullable<Awaited<ReturnType<typeof listIndexRecommendations>>>
+export type ListIndexRecommendationsQueryError = unknown
+
+
+export function useListIndexRecommendations<TData = Awaited<ReturnType<typeof listIndexRecommendations>>, TError = unknown>(
+ targetId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listIndexRecommendations>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listIndexRecommendations>>,
+          TError,
+          Awaited<ReturnType<typeof listIndexRecommendations>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListIndexRecommendations<TData = Awaited<ReturnType<typeof listIndexRecommendations>>, TError = unknown>(
+ targetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listIndexRecommendations>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listIndexRecommendations>>,
+          TError,
+          Awaited<ReturnType<typeof listIndexRecommendations>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListIndexRecommendations<TData = Awaited<ReturnType<typeof listIndexRecommendations>>, TError = unknown>(
+ targetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listIndexRecommendations>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Index Recommendations
+ */
+
+export function useListIndexRecommendations<TData = Awaited<ReturnType<typeof listIndexRecommendations>>, TError = unknown>(
+ targetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listIndexRecommendations>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListIndexRecommendationsQueryOptions(targetId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+export const getGetIndexRecommendationUrl = (targetId: string,
+    recommendationId: string,) => {
+
+
+
+
+  return `/api/collection/${encodeURIComponent(String(targetId))}/index-recommendations/${encodeURIComponent(String(recommendationId))}`
+}
+
+/**
+ * @summary Get Index Recommendation
+ */
+export const getIndexRecommendation = async (targetId: string,
+    recommendationId: string, options?: RequestInit): Promise<IndexRecommendationDetail> => {
+
+  return pgeyeFetch<IndexRecommendationDetail>(getGetIndexRecommendationUrl(targetId,recommendationId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetIndexRecommendationQueryKey = (targetId: string,
+    recommendationId: string,) => {
+    return [
+    `/api/collection/${targetId}/index-recommendations/${recommendationId}`
+    ] as const;
+    }
+
+
+export const getGetIndexRecommendationQueryOptions = <TData = Awaited<ReturnType<typeof getIndexRecommendation>>, TError = unknown>(targetId: string,
+    recommendationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getIndexRecommendation>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetIndexRecommendationQueryKey(targetId,recommendationId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getIndexRecommendation>>> = ({ signal }) => getIndexRecommendation(targetId,recommendationId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: targetId !== null && targetId !== undefined && recommendationId !== null && recommendationId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getIndexRecommendation>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetIndexRecommendationQueryResult = NonNullable<Awaited<ReturnType<typeof getIndexRecommendation>>>
+export type GetIndexRecommendationQueryError = unknown
+
+
+export function useGetIndexRecommendation<TData = Awaited<ReturnType<typeof getIndexRecommendation>>, TError = unknown>(
+ targetId: string,
+    recommendationId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getIndexRecommendation>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getIndexRecommendation>>,
+          TError,
+          Awaited<ReturnType<typeof getIndexRecommendation>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetIndexRecommendation<TData = Awaited<ReturnType<typeof getIndexRecommendation>>, TError = unknown>(
+ targetId: string,
+    recommendationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getIndexRecommendation>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getIndexRecommendation>>,
+          TError,
+          Awaited<ReturnType<typeof getIndexRecommendation>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetIndexRecommendation<TData = Awaited<ReturnType<typeof getIndexRecommendation>>, TError = unknown>(
+ targetId: string,
+    recommendationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getIndexRecommendation>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Index Recommendation
+ */
+
+export function useGetIndexRecommendation<TData = Awaited<ReturnType<typeof getIndexRecommendation>>, TError = unknown>(
+ targetId: string,
+    recommendationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getIndexRecommendation>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetIndexRecommendationQueryOptions(targetId,recommendationId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+export const getGetIndexReplayUrl = (targetId: string,
+    recommendationId: string,
+    fingerprint: string,) => {
+
+
+
+
+  return `/api/collection/${encodeURIComponent(String(targetId))}/index-recommendations/${encodeURIComponent(String(recommendationId))}/queries/${encodeURIComponent(String(fingerprint))}`
+}
+
+/**
+ * @summary Get Index Replay
+ */
+export const getIndexReplay = async (targetId: string,
+    recommendationId: string,
+    fingerprint: string, options?: RequestInit): Promise<IndexReplayOut> => {
+
+  return pgeyeFetch<IndexReplayOut>(getGetIndexReplayUrl(targetId,recommendationId,fingerprint),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetIndexReplayQueryKey = (targetId: string,
+    recommendationId: string,
+    fingerprint: string,) => {
+    return [
+    `/api/collection/${targetId}/index-recommendations/${recommendationId}/queries/${fingerprint}`
+    ] as const;
+    }
+
+
+export const getGetIndexReplayQueryOptions = <TData = Awaited<ReturnType<typeof getIndexReplay>>, TError = unknown>(targetId: string,
+    recommendationId: string,
+    fingerprint: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getIndexReplay>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetIndexReplayQueryKey(targetId,recommendationId,fingerprint);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getIndexReplay>>> = ({ signal }) => getIndexReplay(targetId,recommendationId,fingerprint, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: targetId !== null && targetId !== undefined && recommendationId !== null && recommendationId !== undefined && fingerprint !== null && fingerprint !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getIndexReplay>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetIndexReplayQueryResult = NonNullable<Awaited<ReturnType<typeof getIndexReplay>>>
+export type GetIndexReplayQueryError = unknown
+
+
+export function useGetIndexReplay<TData = Awaited<ReturnType<typeof getIndexReplay>>, TError = unknown>(
+ targetId: string,
+    recommendationId: string,
+    fingerprint: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getIndexReplay>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getIndexReplay>>,
+          TError,
+          Awaited<ReturnType<typeof getIndexReplay>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetIndexReplay<TData = Awaited<ReturnType<typeof getIndexReplay>>, TError = unknown>(
+ targetId: string,
+    recommendationId: string,
+    fingerprint: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getIndexReplay>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getIndexReplay>>,
+          TError,
+          Awaited<ReturnType<typeof getIndexReplay>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetIndexReplay<TData = Awaited<ReturnType<typeof getIndexReplay>>, TError = unknown>(
+ targetId: string,
+    recommendationId: string,
+    fingerprint: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getIndexReplay>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Index Replay
+ */
+
+export function useGetIndexReplay<TData = Awaited<ReturnType<typeof getIndexReplay>>, TError = unknown>(
+ targetId: string,
+    recommendationId: string,
+    fingerprint: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getIndexReplay>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetIndexReplayQueryOptions(targetId,recommendationId,fingerprint,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

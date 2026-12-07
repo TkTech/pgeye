@@ -146,7 +146,9 @@ def _total(values: list[int | None]) -> int | None:
     return sum(v for v in values if v is not None)
 
 
-def _catalog(target: Target, payload: PlannerCatalogIn) -> PlannerCatalogOut:
+def _catalog(
+    target: Target, payload: PlannerCatalogIn, *, for_recommendation: bool = False
+) -> PlannerCatalogOut:
     database = dict(target=target, database=payload.database)
     schema_rows = RelationSchemaSnapshot.objects.filter(**database)
     wanted: dict[str, set[str | None]] = {}
@@ -160,6 +162,15 @@ def _catalog(target: Target, payload: PlannerCatalogIn) -> PlannerCatalogOut:
     frontier = list(selected.values())
     warnings: list[str] = []
     while frontier:
+        if for_recommendation and any(
+            rel.is_hypertable
+            or rel.schema == "_timescaledb_internal"
+            or rel.columns_truncated
+            or rel.indexes_truncated
+            or rel.foreign_keys_truncated
+            for rel in frontier
+        ):
+            raise HttpError(422, "Index recommendations require complete, supported relations.")
         frontier = [rel for rel in frontier if rel.is_partitioned and not rel.is_hypertable]
         for rel in frontier:
             if rel.partitions_truncated or not (rel.partition_strategy and rel.partition_key):
@@ -169,6 +180,8 @@ def _catalog(target: Target, payload: PlannerCatalogIn) -> PlannerCatalogOut:
                 )
         children = {(p["schema"], p["relation"]) for rel in frontier for p in rel.partitions}
         children.difference_update(selected)
+        if for_recommendation and len(selected) + len(children) > 256:
+            raise HttpError(422, "The partition hierarchy exceeds the background replay budget.")
         if not children:
             break
         query = Q(pk__in=[])

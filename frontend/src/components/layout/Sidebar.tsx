@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { ChevronDown, type LucideIcon } from 'lucide-react';
 
 export function Sidebar({ open, children }: { open: boolean; children: ReactNode }) {
   return (
@@ -8,4 +9,15 @@ export function Sidebar({ open, children }: { open: boolean; children: ReactNode
       </nav>
     </aside>
   );
+}
+
+export function SidebarGroup({ label, icon: Icon, active, children }: {
+  label: string; icon: LucideIcon; active: boolean; children: ReactNode;
+}) {
+  return <details className="pg-sidebar-group" open={active}>
+    <summary className="pg-sidebar-link">
+      <Icon size={16} /> {label} <ChevronDown size={14} className="ms-auto" />
+    </summary>
+    {children}
+  </details>;
 }

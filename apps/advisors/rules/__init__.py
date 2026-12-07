@@ -19,6 +19,7 @@ for module in (
     "connections",
     "health",
     "indexes",
+    "index_recommendations",
     "monitoring",
     "queries",
     "replication",

@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, matchPath, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   Building2,
-  ChevronDown,
   Database,
+  FlaskConical,
   Gauge,
   HardDrive,
   ListTree,
@@ -27,7 +27,7 @@ import { orgSections, canManageOrg, canOpenOrgSection } from './pages/org/sectio
 import { StatusBadge } from './components/common/StatusBadge';
 import { useAuth } from './contexts/AuthContext';
 import { GlobalFetchError } from './components/common/GlobalFetchError';
-import { Sidebar } from './components/layout/Sidebar';
+import { Sidebar, SidebarGroup } from './components/layout/Sidebar';
 import { OrgSwitcher } from './components/layout/OrgSwitcher';
 import { TargetSelector } from './components/layout/TargetSelector';
 import { ThemeToggle } from './components/layout/ThemeToggle';
@@ -76,6 +76,9 @@ export default function Layout() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const menuOpen = menuFor === pathname;
+  const base = `/t/${targetId}`;
+  const scopedLab = !!matchPath('/t/:targetId/queries/:fingerprint/planner', pathname);
+  const queryLab = scopedLab || !!matchPath('/t/:targetId/planner', pathname);
 
   const extQuery = useServerExtensions(targetId ?? '', {
     query: { enabled: Boolean(targetId) && !paused, refetchInterval: REFETCH.CONFIG },
@@ -113,10 +116,6 @@ export default function Layout() {
         icon: Database,
       });
     }
-    out.push(
-      { to: `${base}/configuration`, label: t('configuration.title'), icon: SlidersHorizontal },
-      { to: `${base}/settings`, label: t('nav.targetSettings'), icon: Settings },
-    );
     return out;
   }, [targetId, t, hasTimescaledb, paused]);
 
@@ -158,23 +157,29 @@ export default function Layout() {
             {items.length > 0 ? (
               <div className="d-flex flex-column">
                 {items.map(({ to, label, icon: Icon, badge }) => (
-                  <NavLink key={to} to={to} className="pg-sidebar-link">
+                  <NavLink key={to} to={to} end={scopedLab && to === `${base}/queries`} className="pg-sidebar-link">
                     <Icon size={16} />
                     <span>{label}</span>
                     {badge}
                   </NavLink>
                 ))}
+                <Link to={`${base}/planner`} aria-current={queryLab ? 'page' : undefined}
+                  className={'pg-sidebar-link' + (queryLab ? ' active' : '')}>
+                  <FlaskConical size={16} /> <span>{t('planner.title')}</span>
+                  <StatusBadge tone="info" className="ms-auto">{t('common.beta')}</StatusBadge>
+                </Link>
+                <NavLink to={`${base}/configuration`} className="pg-sidebar-link">
+                  <SlidersHorizontal size={16} /> {t('configuration.title')}
+                </NavLink>
+                <NavLink to={`${base}/settings`} className="pg-sidebar-link">
+                  <Settings size={16} /> {t('nav.targetSettings')}
+                </NavLink>
               </div>
             ) : null}
 
             <div className="mt-auto pt-2">
               {org && (
-                <details className="pg-org-nav" open={pathname.startsWith('/org/')}>
-                  <summary className="pg-sidebar-link">
-                    <Building2 size={16} />
-                    {t('nav.orgSettings')}
-                    <ChevronDown size={14} className="ms-auto" />
-                  </summary>
+                <SidebarGroup label={t('nav.orgSettings')} icon={Building2} active={pathname.startsWith('/org/')}>
                   {orgSections.filter((section) => canOpenOrgSection(section, org)).map((section) => (
                     <NavLink key={section.slug} to={`/org/${section.slug}`} className="pg-sidebar-link ps-4" end>
                       {section.label(t)}
@@ -183,7 +188,7 @@ export default function Layout() {
                       )}
                     </NavLink>
                   ))}
-                </details>
+                </SidebarGroup>
               )}
               <NavLink to="/profile" className="pg-sidebar-link">
                 <UserCircle size={16} />

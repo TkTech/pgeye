@@ -16,6 +16,7 @@ from ..levels import Level
 
 if TYPE_CHECKING:
     from apps.accounts.models import Organization
+    from apps.advisors.models import Finding
     from apps.targets.models import Target
 
 
@@ -39,6 +40,9 @@ class Observation:
     remediation: list[dict[str, str]] = field(default_factory=list)
     level: str | None = None
     subject_ref: dict[str, str] | None = None
+
+    def save_evidence(self, finding: Finding) -> None:
+        """Persist any detailed evidence in the same transaction as the finding."""
 
 
 def catalog_subject(database: str, *parts: str) -> str:

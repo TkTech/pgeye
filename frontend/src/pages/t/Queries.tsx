@@ -1,7 +1,7 @@
 import { queryEvents } from './annotations/scopes';
 import { PageAnnotations } from './annotations/PageAnnotations';
 import { useMemo, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 
@@ -118,7 +118,7 @@ export default function QueriesPage() {
 
   return (
     <PageAnnotations tier="metrics" compact kinds={queryEvents}>
-      <PageHeader title={t('queries.title')} actions={<Link className="btn btn-sm btn-outline-secondary" to={`/t/${targetId}/planner`}>{t('planner.title')}</Link>} />
+      <PageHeader title={t('queries.title')} />
       <CardStack>
         <MissingStatStatementsBanner targetId={targetId} />
         <DetailCard title={t('queries.cards.queryTime', { window: rangeLabel })} help={t('queries.help.queryTime')}>

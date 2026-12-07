@@ -65,8 +65,10 @@ def check(page: Page, root: str, password: str) -> None:
     page.get_by_role("button", name="Sign in", exact=True).click()
     page.wait_for_url("**/overview")
     page.goto(page.url.rsplit("/", 1)[0] + "/queries")
-    page.get_by_role("link", name="Query Lab").click()
-    expect(page.get_by_role("heading", name="Query Lab", exact=True)).to_be_visible()
+    lab = page.locator("#pg-navigation").get_by_role("link", name="Query Lab Beta", exact=True)
+    lab.click()
+    expect(lab).to_have_attribute("aria-current", "page")
+    expect(page.get_by_role("heading", name="Query Lab Beta", exact=True)).to_be_visible()
     page.get_by_label("Database", exact=True).select_option("storefront")
     editor = page.get_by_role("textbox", name="SQL query")
     editor.click()
@@ -321,6 +323,30 @@ def check_primary_key_edit(page: Page) -> None:
     )
 
 
+def check_recommendations(page: Page, target_url: str) -> None:
+    page.goto(target_url + "/indexes")
+    card = page.locator("#index-recommendations")
+    table = card.get_by_role("table", name="Index Recommendations")
+    table.get_by_role("link", name="tracking_number").click()
+    impact = page.get_by_role("table", name="Query impact")
+    lookup = impact.get_by_role("row").filter(has_text="tracking_number")
+    costs = lookup.get_by_role("cell")
+    current_cost, proposed_cost = costs.nth(3).inner_text(), costs.nth(4).inner_text()
+    lookup.get_by_role("link", name="Inspect plan").click()
+    scenario = page.get_by_role("button", name="What-if scenario")
+    expect(scenario).to_have_attribute("aria-pressed", "true", timeout=60_000)
+    expect(page.get_by_role("button", name="Simulated baseline")).to_contain_text(current_cost)
+    expect(scenario).to_contain_text(proposed_cost)
+    stale = page.evaluate("""() => {
+        const url = new URL(location.href);
+        url.searchParams.set('evidence', '2000-01-01T00:00:00Z');
+        return url.href;
+    }""")
+    page.goto(stale)
+    page.get_by_role("link", name="View recommendation").click()
+    expect(impact).to_be_visible()
+
+
 def main() -> None:
     password = os.environ.get("PGEYE_DEMO_PASSWORD") or Path(".pgeye-demo/password").read_text()
     with sync_playwright() as pw:
@@ -335,6 +361,8 @@ def main() -> None:
             )
             check_partition_sizes(page)
             check_primary_key_edit(page)
+            page.unroute_all()
+            check_recommendations(page, page.url.split("/planner", 1)[0])
         finally:
             browser.close()
     print("Planner portal checks passed.")

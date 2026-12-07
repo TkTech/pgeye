@@ -78,9 +78,9 @@ def capture(page: Page, root: str, output: Path) -> None:
             expect(page.locator("html")).to_have_attribute("data-bs-theme", theme)
             if name == "query-lab":
                 main.evaluate("el => el.scrollTop = 0")
-                expect(main.get_by_role("heading", name="Query Lab", exact=True)).to_be_in_viewport(
-                    ratio=1
-                )
+                expect(
+                    main.get_by_role("heading", name="Query Lab Beta", exact=True)
+                ).to_be_in_viewport(ratio=1)
                 expect(
                     main.get_by_role("button", name=re.compile("^Index Scan ")).last
                 ).to_be_in_viewport(ratio=1)

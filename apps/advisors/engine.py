@@ -562,6 +562,7 @@ def _diff(
         ):
             events.append(_event(existing, "escalated"))
         existing.save(update_fields=fields)
+        obs.save_evidence(existing)
 
     for subject, existing in live.items():
         if subject in observed:
@@ -639,6 +640,7 @@ def _open_new(
         open_streak=1,
         clear_streak=0,
     )
+    obs.save_evidence(finding)
     if status == Finding.Status.OPEN and (not suppress_events or level == Level.ALARM):
         return [_event(finding, "opened")]
     return []

@@ -15,6 +15,8 @@ if TYPE_CHECKING:
 
 def finding_url(finding: Finding) -> str:
     base = settings.PGEYE_PUBLIC_URL.rstrip("/")
+    if finding.rule_key == "index.recommendation":
+        return f"{base}/app/t/{finding.target_id}/indexes/recommendations/{finding.id}"
     return f"{base}/app/t/{finding.target_id}/advisor?finding={finding.id}"
 
 

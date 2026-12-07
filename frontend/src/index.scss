@@ -97,7 +97,7 @@ html, body, #root { height: 100%; }
   background-image: var(--pg-header-texture);
 }
 
-:where(header, .card-header, .modal-header, thead) {
+:where(header, .card-header, .modal-header) {
   [class*="btn-outline-"], .btn-link {
     --bs-btn-bg: var(--pg-bg);
     --bs-btn-disabled-bg: var(--pg-bg);
@@ -509,7 +509,7 @@ a.pg-table-chip-candidate {
   }
 }
 
-.pg-org-nav:not([open]) > summary svg:last-child { transform: rotate(-90deg); }
+.pg-sidebar-group:not([open]) > summary svg:last-child { transform: rotate(-90deg); }
 
 @include media-breakpoint-down(md) {
   .pg-sidebar {
@@ -1036,4 +1036,15 @@ a.pg-table-chip-candidate {
     background: var(--pg-bg); color: var(--pg-text); border: 1px solid var(--pg-border); border-radius: var(--bs-border-radius);
     ul li[aria-selected] { background: var(--pg-selected-bg); color: var(--pg-text); }
   }
+}
+
+.pg-recommendation-sql {
+  display: flex;
+  align-items: flex-start;
+  gap: .75rem;
+  padding: .75rem 1rem;
+  background: var(--pg-bg-alt);
+  border: 1px solid var(--pg-border);
+  border-radius: var(--bs-border-radius);
+  pre { flex: 1; margin: 0; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 }

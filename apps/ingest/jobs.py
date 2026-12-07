@@ -103,7 +103,6 @@ def _ts_required(micros: int, received_at: dt.datetime) -> dt.datetime:
 
 
 _MAX_NORMALIZED_BYTES = 32 * 1024
-_TRUNCATION_MARKER = " /* truncated */"
 
 
 def _cap_normalized_text(text: str) -> str:
@@ -111,8 +110,8 @@ def _cap_normalized_text(text: str) -> str:
     encoded = text[: _MAX_NORMALIZED_BYTES + 1].encode("utf-8")
     if len(encoded) <= _MAX_NORMALIZED_BYTES:
         return text
-    prefix = encoded[: _MAX_NORMALIZED_BYTES - len(_TRUNCATION_MARKER)]
-    return prefix.decode("utf-8", errors="ignore") + _TRUNCATION_MARKER
+    prefix = encoded[: _MAX_NORMALIZED_BYTES - len(StatementText.TRUNCATION_MARKER)]
+    return prefix.decode("utf-8", errors="ignore") + StatementText.TRUNCATION_MARKER
 
 
 def _statement_text_rows(

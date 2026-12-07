@@ -37,6 +37,7 @@ const AddTargetPage = lazy(() => import('./pages/AddTarget'));
 const BackendsPage = lazy(() => import('./pages/t/Backends'));
 const LocksPage = lazy(() => import('./pages/t/Locks'));
 const OverviewPage = lazy(() => import('./pages/t/Overview'));
+const IndexRecommendation = lazy(() => import('./pages/t/IndexRecommendation'));
 const AdvisorPage = lazy(() => import('./pages/t/Advisor'));
 const PlannerPage = lazy(() => import('./pages/t/Planner'));
 const QueriesPage = lazy(() => import('./pages/t/Queries'));
@@ -175,6 +176,7 @@ const appRoutes: RouteObject[] = [
             path: '/t/:targetId/tables/:database/:schema_name/:relation',
             element: <TableDetailPage />,
           },
+          { path: '/t/:targetId/indexes/recommendations/:recommendationId', element: <IndexRecommendation /> },
           { path: '/t/:targetId/advisor', element: <AdvisorPage /> },
           { path: '/t/:targetId/indexes', element: <IndexesPage /> },
           {
