@@ -63,7 +63,7 @@ def capture(page: Page, root: str, output: Path) -> None:
             main.get_by_role("button", name=re.compile(r"^Sort ")).click(timeout=60_000)
             expect(main.locator(".pg-plan-source [data-matched=true]")).to_contain_text("ORDER BY")
             main.get_by_text("Operation details", exact=True).click()
-            main.get_by_role("button", name="Zoom in").dblclick()
+            main.get_by_role("button", name="Fit graph").click()
         page.wait_for_load_state("networkidle")
         expect(main.get_by_role("alert")).to_have_count(0)
         if name == "io":
