@@ -1,7 +1,3 @@
-# /// script
-# requires-python = ">=3.12"
-# dependencies = ["playwright==1.64.0"]
-# ///
 """Capture the homepage's portal views against the isolated Storefront demo."""
 
 from __future__ import annotations
@@ -51,7 +47,7 @@ def capture(page: Page, root: str, output: Path) -> None:
     target_url = page.url.rsplit("/", 1)[0]
     main = page.locator("main")
     for name, route, evidence in VIEWS:
-        # Query Lab has the SQL and catalog inputs above the plan. Show both in one frame.
+        # Keep the page header and the plan canvas in the same frame.
         page.set_viewport_size({"width": 1440, "height": 2050 if name == "query-lab" else 900})
         page.goto(f"{target_url}/{route}")
         expect(main).to_contain_text(re.compile(evidence, re.I), timeout=30_000)

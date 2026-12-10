@@ -7,5 +7,5 @@
 
 export interface PlannerReference {
   name: string;
-  schema_name?: string | null;
+  schema?: string | null;
 }

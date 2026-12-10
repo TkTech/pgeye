@@ -15,10 +15,10 @@ import {
 } from '@floating-ui/react';
 import { CircleHelp } from 'lucide-react';
 
-export function HelpTip({ text }: { text: string }) {
+export function HelpTip({ text, label }: { text: string; label?: string }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const { refs: { setFloating, setReference }, floatingStyles, context } = useFloating({
+  const { refs: { setFloating, setReference }, elements, floatingStyles, context } = useFloating({
     open,
     onOpenChange: setOpen,
     placement: 'top',
@@ -30,6 +30,7 @@ export function HelpTip({ text }: { text: string }) {
   const dismiss = useDismiss(context);
   const role = useRole(context, { role: 'tooltip' });
   const { getReferenceProps, getFloatingProps } = useInteractions([hover, focus, dismiss, role]);
+  const dialog = elements.domReference?.closest('dialog');
 
   return (
     <>
@@ -37,13 +38,13 @@ export function HelpTip({ text }: { text: string }) {
         type="button"
         ref={setReference}
         className="pg-help-tip"
-        aria-label={t('common.whatIsThis')}
+        aria-label={label ?? t('common.whatIsThis')}
         {...getReferenceProps()}
       >
         <CircleHelp size={14} />
       </button>
       {open ? (
-        <FloatingPortal>
+        <FloatingPortal {...(dialog && { root: dialog })}>
           <div
             ref={setFloating}
             style={floatingStyles}

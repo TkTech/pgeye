@@ -6,13 +6,13 @@
  */
 import type { IndexChange } from './indexChange';
 import type { PlannerCatalogOut } from './plannerCatalogOut';
+import type { PlannerReference } from './plannerReference';
 
 export interface IndexReplayOut {
   catalog: PlannerCatalogOut;
   change: IndexChange;
   sql: string;
   as_of: string;
-  schema_name: string;
-  relation: string;
+  table: PlannerReference;
   database: string;
 }

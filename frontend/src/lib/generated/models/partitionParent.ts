@@ -5,8 +5,8 @@
  * OpenAPI spec version: 1.0.0
  */
 
-export interface PlannerFunctionalDependency {
-  determinants: string[];
-  dependent: string;
-  degree: number;
+export interface PartitionParent {
+  name: string;
+  bounds: string;
+  schema?: string | null;
 }

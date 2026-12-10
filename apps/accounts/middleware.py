@@ -93,6 +93,9 @@ class SecurityHeadersMiddleware:
                 "Content-Security-Policy",
                 "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'",
             )
+        elif request.path.rstrip("/") == "/app/query-lab":
+            response.setdefault("Content-Security-Policy", _CSP.format(connect_src="'self'"))
+            response.setdefault("Referrer-Policy", "no-referrer")
         elif request.path.startswith("/admin/"):
             response.setdefault("Content-Security-Policy", _CSP_ADMIN)
         else:

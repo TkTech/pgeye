@@ -55,6 +55,8 @@ urlpatterns = [
     path("verify-email", _redirect_to_app("/verify-email")),
     path("accept-invite/<path:tail>", _redirect_to_app("/accept-invite/")),
     path("profile", _redirect_to_app("/profile")),
+    path("app/query-lab", spa_view, {"public_lab": True}, name="public-query-lab"),
+    path("app/query-lab/", spa_view, {"public_lab": True}),
     path("app/", spa_view, name="spa"),
     path("app/<path:_>", spa_view),
     path("", include("apps.marketing.urls")),

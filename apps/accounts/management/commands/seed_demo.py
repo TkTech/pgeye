@@ -260,6 +260,7 @@ def add_catalog(batch: IngestEnvelope, stamp: int, *, baseline: bool = False) ->
         entry.tables.add(schema="public", relation=table, is_write=not sql.startswith("SELECT"))
     for index, (table, _) in enumerate(QUERIES, 1):
         schema = batch.relation_schemas.add(
+            database_collation="C",
             sampled_at_unix_micros=stamp,
             database=DB,
             schema="public",
@@ -301,6 +302,9 @@ def add_catalog(batch: IngestEnvelope, stamp: int, *, baseline: bool = False) ->
                 is_immediate=True,
                 is_unique=unique,
                 is_primary=name.endswith("_pkey"),
+                constraint_backed=name.endswith("_pkey"),
+                referenced_by_fk=name.endswith("_pkey")
+                and any(fk[2] == table for fk in FOREIGN_KEYS),
                 is_valid=True,
                 definition=f"CREATE {'UNIQUE ' if unique else ''}INDEX {name} "
                 f"ON public.{table} USING btree ({', '.join(columns)})",
@@ -311,6 +315,8 @@ def add_catalog(batch: IngestEnvelope, stamp: int, *, baseline: bool = False) ->
                 columns=[column],
                 ref_schema="public",
                 ref_relation=parent,
+                ref_columns=["id"],
+                ref_index=f"{parent}_pkey",
             )
     batch.sequences.add(
         sampled_at_unix_micros=stamp,

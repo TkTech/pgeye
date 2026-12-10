@@ -6,7 +6,7 @@
  */
 
 export interface PlannerTableName {
-  schema_name: string;
+  schema: string;
   name: string;
   columns: string[];
 }

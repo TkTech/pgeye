@@ -15,7 +15,7 @@ import pgwhatif
 from pydantic import BaseModel
 
 from apps.advisors.remediation import quote_ident
-from apps.collection.api.planner import PlannerCatalogOut, PlannerRelation
+from apps.collection.api.planner import PlannerCatalogOut
 
 
 class IndexChange(BaseModel):
@@ -49,35 +49,8 @@ class Sample:
     baseline: pgwhatif.PlanResult
 
 
-def simulate(
-    catalog: PlannerCatalogOut,
-    sql: str,
-    as_of_ms: int,
-    table: tuple[str, str] | None = None,
-    changes: Sequence[IndexChange] = (),
-) -> pgwhatif.PlanResult:
-    omitted = {name for change in changes for name in change.omit}
-    relations: list[pgwhatif.JSONValue] = []
-    for relation in catalog.relations:
-        row = relation.model_dump(exclude_none=True)
-        row["schema"] = row.pop("schema_name")
-        if parent := row.get("partition_parent"):
-            parent["schema"] = parent.pop("schema_name")
-        if omitted and (relation.schema_name, relation.name) == table:
-            row["indexes"] = [idx for idx in row["indexes"] if idx["name"] not in omitted]
-        relations.append(row)
-    return pgwhatif.plan(
-        sql,
-        version=catalog.version,
-        mode="generic",
-        trace=not changes,
-        snapshot={
-            "relations": relations,
-            "settings": dict(catalog.settings),
-            "as_of_unix_ms": as_of_ms,
-        },
-        hypothetical_indexes=[c.create_sql for c in changes if c.create_sql],
-    )
+def relation_key(relation: pgwhatif.Relation | pgwhatif.PartitionParent) -> tuple[str, str]:
+    return relation.schema or "public", relation.name
 
 
 def walk(node: pgwhatif.PlanNode) -> Iterator[pgwhatif.PlanNode]:
@@ -86,15 +59,13 @@ def walk(node: pgwhatif.PlanNode) -> Iterator[pgwhatif.PlanNode]:
         yield from walk(child)
 
 
-def family(catalog: PlannerCatalogOut, table: tuple[str, str]) -> set[tuple[str, str]]:
+def family(snapshot: pgwhatif.Snapshot, table: tuple[str, str]) -> set[tuple[str, str]]:
     """Include descendant scans when scoring an index on a partitioned parent."""
     members = {table}
     children: dict[tuple[str, str], list[tuple[str, str]]] = {}
-    for r in catalog.relations:
+    for r in snapshot.relations:
         if parent := r.partition_parent:
-            children.setdefault((parent.schema_name, parent.name), []).append(
-                (r.schema_name, r.name)
-            )
+            children.setdefault(relation_key(parent), []).append(relation_key(r))
     pending = [table]
     while pending:
         for child in children.get(pending.pop(), []):
@@ -135,11 +106,11 @@ INCLUDE_TYPES = frozenset(
 )
 
 
-def candidate_keys(sample: Sample, rel: PlannerRelation) -> Iterator[Candidate]:
+def candidate_keys(sample: Sample, rel: pgwhatif.Relation) -> Iterator[Candidate]:
     """Use planner-resolved columns. Rank equality keys before ordering and range keys."""
     fields = {col.name for col in rel.columns}
     narrow = {col.name for col in rel.columns if col.type in INCLUDE_TYPES}
-    members = family(sample.catalog, (rel.schema_name, rel.name))
+    members = family(sample.catalog.snapshot, relation_key(rel))
     aliases = {name for _, name in members}
     for node in walk(sample.baseline.root):
         if (node.schema, node.relation_name) in members and node.alias:
@@ -235,20 +206,30 @@ def compare(
     samples: list[Sample],
     table: tuple[str, str],
     changes: Sequence[IndexChange],
-    as_of_ms: int,
     deadline: float,
 ) -> list[QueryEvidence] | None:
+    omitted = {name for change in changes for name in change.omit}
+    statements = [f"DROP INDEX {quote_ident(table[0], name)}" for name in sorted(omitted)]
+    statements.extend(change.create_sql for change in changes if change.create_sql)
+    ddl = "\n;\n".join(statements)
+    # Samples keep their source snapshots alive throughout this comparison.
+    scenarios: dict[int, pgwhatif.Snapshot] = {}
     evidence = []
     for sample in samples:
         check_deadline(deadline)
+        source = sample.catalog.snapshot
         try:
-            proposed = simulate(sample.catalog, sample.sql, as_of_ms, table, changes)
+            if id(source) not in scenarios:
+                scenarios[id(source)] = source.apply(ddl) if ddl else source
+            proposed = pgwhatif.plan(
+                sample.sql, snapshot=scenarios[id(source)], mode="generic", trace=False
+            )
         except pgwhatif.PlanError:
             return None
         before, after = sample.baseline.root.total_cost, proposed.root.total_cost
         if before is None or after is None or not all(map(math.isfinite, (before, after))):
             return None
-        members = family(sample.catalog, table)
+        members = family(sample.catalog.snapshot, table)
         evidence.append(
             QueryEvidence(
                 fingerprint=str(sample.fingerprint),

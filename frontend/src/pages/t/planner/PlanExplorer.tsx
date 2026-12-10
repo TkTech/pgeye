@@ -1,11 +1,14 @@
 import { useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDownUp, Database, Flame, Focus, GitFork, Minus, Network, Plus, Workflow } from 'lucide-react';
+import { PanelTabList } from '@/components/common/PanelTabs';
 import { CopyButton } from '@/components/common/CopyButton';
-import { DetailCard } from '@/components/common/DetailCard';
-import type { PlanResult, SourceSpan } from './engine';
+import type { ExplainDocument, SourceSpan } from './engine';
 import { usePlanCamera } from './usePlanCamera';
 import { DecisionTrace } from './DecisionTrace';
+import { BASELINE, OBSERVED, type Variation } from './variations';
+import { PlanChangeDetail, PlanProperty } from './PlanProperty';
+import { planChanges } from './planChanges';
 import { RelatedSql } from './RelatedSql';
 import { cardHeight, cardWidth, executionTime, operationFamily, planLayout, relatedRanges, sourceRanges,
   type Metric, type Operation } from './layout';
@@ -14,16 +17,14 @@ const icons = { scan: Database, join: GitFork, shape: ArrowDownUp, flow: Workflo
 const format = (n: number | undefined) => n == null ? '—' : n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 const emptySpans: SourceSpan[] = [];
 
-export interface PlanChoice { key: string; title: string; document: PlanResult['explain'][number]; result?: PlanResult }
-
-export function PlanExplorer({ plans, sql, spans = emptySpans, actions }: {
-  plans: PlanChoice[]; sql: string; spans?: SourceSpan[] | undefined; actions: ReactNode;
+export function PlanExplorer({ model, baseline, sql, spans = emptySpans, actions }: {
+  model: Variation; baseline: ExplainDocument; sql: string; spans?: SourceSpan[] | undefined; actions: ReactNode;
 }) {
   const { t } = useTranslation();
   const tabId = useId();
   const [sidebar, setSidebar] = useState<'details' | 'decisions'>('details');
-  const [choice, setChoice] = useState(plans.at(-1)!.key);
-  const model = plans.find(p => p.key === choice) ?? plans.at(-1)!;
+  const changes = useMemo(() => model.id > BASELINE ? planChanges(baseline.Plan, model.document.Plan) : undefined,
+    [baseline, model.document, model.id]);
   const exportJson = useMemo(() => JSON.stringify([model.document], null, 2), [model.document]);
   const [view, setView] = useState<'tree' | 'flame'>('tree');
   const [requestedMetric, setMetric] = useState<Metric>('cost');
@@ -42,8 +43,9 @@ export function PlanExplorer({ plans, sql, spans = emptySpans, actions }: {
   const amount = (op: Operation) => metric === 'time'
     ? t('planner.milliseconds', { value: format(executionTime(op.node)) }) : format(op.node['Total Cost']);
   const props = Object.entries(active.node).filter(([k]) => k !== 'Plans' && k !== 'Node Type');
-  function selectPlan(key: string) {
-    setChoice(key); setHover(undefined); setPicked('0'); camera.reset();
+  const [previousPlan, setPreviousPlan] = useState(model.document);
+  if (model.document !== previousPlan) {
+    setPreviousPlan(model.document); setHover(undefined); setPicked('0'); camera.reset();
   }
   function nodeProps(op: Operation) {
     return {
@@ -68,22 +70,29 @@ export function PlanExplorer({ plans, sql, spans = emptySpans, actions }: {
     })}
   </div>;
 
-  return <DetailCard title={t('planner.explorer')} actions={<>{actions}{viewSwitch}</>} bodyClassName="p-0">
-    <div className="pg-plan-variants" role="group" aria-label={t('planner.results')}>
-      {plans.map(p => <button type="button" className="pg-plan-variant" key={p.key} aria-pressed={model.key === p.key}
-        onClick={() => selectPlan(p.key)}>
-        <span className="fw-semibold">{p.title}</span>
-        <span className="small text-secondary">{t('planner.variantMetrics', {
-          cost: format(p.document.Plan['Total Cost']), rows: format(p.document.Plan['Plan Rows']),
-        })}</span>
-      </button>)}
+  return <>
+    <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 px-3 py-2 border-bottom">
+      <h2 className="h6 mb-0 text-break">{model.title}</h2>
+      <div className="d-flex align-items-center gap-2">{actions}{viewSwitch}</div>
     </div>
+    {changes && <details className="border-bottom px-3 py-2 small" key={model.id}>
+      <summary>{t('lab.baselineChanges', { count: changes.length })}</summary>
+      {changes.length ? <ul className="text-break mt-2 mb-0">{changes.map((change, i) => <li key={i}><PlanChangeDetail change={change} /></li>)}</ul>
+        : <span className="text-secondary">{t('lab.sameOperations')}</span>}
+    </details>}
+    {(model.id === OBSERVED || model.result?.origin === 'observed') && <div className="d-flex flex-wrap gap-3 px-3 small">
+      {(['Planning Time', 'Execution Time'] as const).map(key => model.document[key] != null && <span key={key}>
+        {key} <strong>{t('planner.milliseconds', { value: format(model.document[key]) })}</strong></span>)}
+      {model.document.Settings && Object.keys(model.document.Settings).length > 0 && <details>
+        <summary>{t('lab.recordedSettings')}</summary>{Object.entries(model.document.Settings).map(([key, value]) =>
+          <div key={key}><code>{key}</code> {String(value)}</div>)}</details>}
+    </div>}
     <div className="pg-plan-workspace">
       <div className="pg-plan-chart">
         <div className="pg-plan-tools">
           <span className="small text-secondary">{t('planner.nodeCount', { count: layout.operations.length })}</span>
-          {view === 'flame' && executionTime(model.document.Plan) != null &&
-            <select className="form-select form-select-sm w-auto" aria-label={t('planner.flameMetric')} value={metric}
+          {executionTime(model.document.Plan) != null &&
+            <select className="form-select form-select-sm w-auto" aria-label={t('planner.planMetric')} value={metric}
               onChange={e => setMetric(e.target.value === 'time' ? 'time' : 'cost')}>
               <option value="cost">{t('planner.totalCost')}</option><option value="time">{t('planner.executionTime')}</option>
             </select>}
@@ -130,19 +139,10 @@ export function PlanExplorer({ plans, sql, spans = emptySpans, actions }: {
         {view === 'flame' && <div className="pg-plan-legend small text-secondary">{metric === 'time' ? t('planner.flameTimeHint') : t('planner.flameCostHint')}</div>}
       </div>
       <aside className="pg-plan-inspector" aria-label={t('planner.nodeDetails')}>
-        <div className="nav nav-tabs pg-plan-inspector-tabs" role="tablist" aria-label={t('planner.inspector')}>
-          {(['details', 'decisions'] as const).map(tab => <button type="button" role="tab" key={tab}
-            className={'nav-link' + (sidebar === tab ? ' active' : '')} id={tabId + tab}
-            aria-selected={sidebar === tab} aria-controls={tabId + tab + '-panel'} tabIndex={sidebar === tab ? 0 : -1}
-            onClick={() => setSidebar(tab)} onKeyDown={e => {
-              if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
-              e.preventDefault();
-              const next = e.key === 'Home' ? 'details' : e.key === 'End' ? 'decisions' : tab === 'details' ? 'decisions' : 'details';
-              setSidebar(next); document.getElementById(tabId + next)?.focus();
-            }}>{tab === 'details' ? t('planner.sqlAndDetails') : t('planner.decisionTree')}</button>)}
-        </div>
+        <PanelTabList id={tabId} variant="inspector" active={sidebar} label={t('planner.inspector')} onSelect={setSidebar}
+          tabs={[{ id: 'details', label: t('planner.sqlAndDetails') }, { id: 'decisions', label: t('planner.decisionTree') }]} />
         <section role="tabpanel" className="pg-plan-inspector-panel" hidden={sidebar !== 'details'}
-          id={tabId + 'details-panel'} aria-labelledby={tabId + 'details'}>
+          id={tabId + '-panel-details'} aria-labelledby={tabId + '-tab-details'}>
         {sql && <RelatedSql sql={sql} ranges={ranges} active={matches} />}
         <div className="pg-plan-inspector-detail">
         <h3 className="h6 mb-1 text-break">{active.node['Node Type']}</h3>
@@ -153,18 +153,18 @@ export function PlanExplorer({ plans, sql, spans = emptySpans, actions }: {
         {sql && !matches.length && <p className="small text-secondary">{t('planner.unmapped')}</p>}
         <details className="small"><summary className="fw-semibold">{t('planner.nodeDetails')}</summary>
           <dl className="pg-plan-properties">{props.map(([k, val]) => <div key={k}><dt>{k}</dt><dd>
-            {typeof val === 'object' ? JSON.stringify(val) : String(val)}</dd></div>)}</dl>
+            <PlanProperty name={k} value={val} /></dd></div>)}</dl>
         </details>
         </div>
         </section>
         <section role="tabpanel" className="pg-plan-inspector-detail" hidden={sidebar !== 'decisions'}
-          id={tabId + 'decisions-panel'} aria-labelledby={tabId + 'decisions'} tabIndex={0}>
-          <DecisionTrace key={model.key} result={model.result} />
+          id={tabId + '-panel-decisions'} aria-labelledby={tabId + '-tab-decisions'} tabIndex={0}>
+          <DecisionTrace key={model.id} result={model.result} />
         </section>
         <div className="mt-auto flex-shrink-0 border-top p-2">
-          <CopyButton key={model.key} className="btn btn-sm btn-outline-secondary w-100" text={exportJson} label={t('planner.copy')} />
+          <CopyButton key={model.id} className="btn btn-sm btn-outline-secondary w-100" text={exportJson} label={t('planner.copy')} />
         </div>
       </aside>
     </div>
-  </DetailCard>;
+  </>;
 }

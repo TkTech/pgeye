@@ -5,7 +5,8 @@
  * OpenAPI spec version: 1.0.0
  */
 
-export interface PlannerDistinctCount {
-  columns: string[];
-  count: number;
+export interface FunctionalDependency {
+  determinants: string[];
+  dependent: string;
+  degree: number;
 }

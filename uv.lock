@@ -816,7 +816,6 @@ dependencies = [
 dev = [
     { name = "asgi-lifespan" },
     { name = "django-stubs" },
-    { name = "playwright" },
     { name = "pyrefly" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -825,6 +824,9 @@ dev = [
     { name = "pytest-xdist" },
     { name = "ruff" },
     { name = "types-protobuf" },
+]
+screenshots = [
+    { name = "playwright" },
 ]
 
 [package.metadata]
@@ -839,7 +841,7 @@ requires-dist = [
     { name = "django-stubs-ext", specifier = ">=5.2" },
     { name = "dnspython", specifier = ">=2.8.0" },
     { name = "httpx", specifier = ">=0.27" },
-    { name = "pgwhatif", specifier = "==0.1.2" },
+    { name = "pgwhatif", specifier = "==0.1.3" },
     { name = "protobuf", specifier = ">=5.28" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2.1" },
     { name = "pydantic", specifier = ">=2.0" },
@@ -857,7 +859,6 @@ requires-dist = [
 dev = [
     { name = "asgi-lifespan", specifier = ">=2.1" },
     { name = "django-stubs", specifier = "~=5.2.0" },
-    { name = "playwright", specifier = "==1.64.0" },
     { name = "pyrefly", specifier = "==1.5.2" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
@@ -867,16 +868,17 @@ dev = [
     { name = "ruff", specifier = ">=0.14" },
     { name = "types-protobuf", specifier = ">=7.35.1.20261122" },
 ]
+screenshots = [{ name = "playwright", specifier = "==1.64.0" }]
 
 [[package]]
 name = "pgwhatif"
-version = "0.1.2"
+version = "0.1.3"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/c2/d6/82b0ad67045f52aa92f8aa2ac01a79967242f6899dfbadbbb0877335ce6c/pgwhatif-0.1.2.tar.gz", hash = "sha256:30f608aea6a37758e67b53a9b5f6959d7aa0e92521ed37064659ca5f4ef7e10b", size = 120626, upload-time = "2026-12-07T20:38:18.268Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/00/e7/92e1403fa4da9190db20b41f957ed95d57c7798bbae12eed3a87cc750288/pgwhatif-0.1.3.tar.gz", hash = "sha256:2682bbc6d7b014c0d26a44c5ed9f3acb65795d2bcc96491286b9c100483d034e", size = 181281, upload-time = "2026-12-09T09:38:54.821Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c5/29/7b9d115db590866a610a9e68ebed8e8e8eb483b04c36fb7019b1102c9b8c/pgwhatif-0.1.2-py3-none-macosx_14_0_arm64.whl", hash = "sha256:abe7dff04fd17da04437dd467aac949615a81f3c4d4ddde6418cadf1a6d96e05", size = 10362014, upload-time = "2026-12-07T20:38:12.357Z" },
-    { url = "https://files.pythonhosted.org/packages/d7/38/9e7fb1c99b71db715ac67bf0bab0ea3aa8a37bc164c963896e86fc700004/pgwhatif-0.1.2-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:9a88e266eafd29aef11089216afa92f3de87abb1d55d3a3a1d082cf1ff70a7dc", size = 10893892, upload-time = "2026-12-07T20:38:14.17Z" },
-    { url = "https://files.pythonhosted.org/packages/a7/01/32c75cd457a30c54146e07de7e14f532cfd3f56130f0a856f9a9664271e6/pgwhatif-0.1.2-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:6f554b289c710422a0ecbcb532ac76037c1fc770856aad47e3b9acdaa74abeae", size = 11297536, upload-time = "2026-12-07T20:38:16.501Z" },
+    { url = "https://files.pythonhosted.org/packages/24/c0/a539bb9608aa568a706a2de23569dc48129510f2ec3c032e2892c6fe3fed/pgwhatif-0.1.3-py3-none-macosx_14_0_arm64.whl", hash = "sha256:21d8e1c12f54798c166f511b5ed113eaec3ffcf228209f0ed05734510b66be97", size = 10464450, upload-time = "2026-12-09T09:38:47.062Z" },
+    { url = "https://files.pythonhosted.org/packages/60/7b/faae7f91e748122fea4dcc248c053592bca18e5221368f78da209bf45a45/pgwhatif-0.1.3-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:9e447ae61131feb741b3a3b387ed6a8cebf2f7bdf88e8b70a6d5f682a5d6a149", size = 10998135, upload-time = "2026-12-09T09:38:49.838Z" },
+    { url = "https://files.pythonhosted.org/packages/61/76/f86fc603a46513c496865a5672c7c4ac1ac24497f57f8839f440a644c1e7/pgwhatif-0.1.3-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:6fd1a4779ba95cb9d81ddaf3ba4438a9089a5d5d10f901892f74f3b3d6132a06", size = 11406912, upload-time = "2026-12-09T09:38:52.807Z" },
 ]
 
 [[package]]

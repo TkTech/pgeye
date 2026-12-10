@@ -61,7 +61,7 @@ export function SqlEditor({ value, onChange, target, database, label: customLabe
     }
   }, [value, label, hint]);
   useEffect(() => {
-    view.current?.dispatch({ effects: dialect.reconfigure(PostgreSQL.language.data.of({ autocomplete: catalogCompletion(target, database) })) });
+    view.current?.dispatch({ effects: dialect.reconfigure(target && database ? PostgreSQL.language.data.of({ autocomplete: catalogCompletion(target, database) }) : []) });
   }, [target, database, dialect, label, hint]);
   return <div className="pg-plan-editor pg-code mt-1" ref={host} />;
 }

@@ -113,6 +113,28 @@ fn parse_float_opt(s: Option<String>) -> Option<f64> {
     s.and_then(|v| v.trim().parse::<f64>().ok())
 }
 
+// Keep schema-only checks and common zero/one bounds. A literal can identify a
+// customer. Omitting its value would change exclusion decisions during replay.
+fn exportable_check(expression: &str) -> bool {
+    use pg_query::protobuf::Token;
+    pg_query::scan(expression).is_ok_and(|scan| {
+        scan.tokens.iter().all(|token| match token.token() {
+            Token::SqlComment
+            | Token::CComment
+            | Token::Fconst
+            | Token::Sconst
+            | Token::Usconst
+            | Token::Bconst
+            | Token::Xconst => false,
+            Token::Iconst => matches!(
+                expression.get(token.start as usize..token.end as usize),
+                Some("0" | "1")
+            ),
+            _ => true,
+        })
+    })
+}
+
 /// Assemble relation definitions from the catalogs and index them by relation.
 async fn scan_schemas(
     ctx: &CollectCtx<'_>,
@@ -159,7 +181,24 @@ async fn scan_schemas(
                     (SELECT option_value FROM pg_options_to_table(c.reloptions)
                      WHERE option_name = 'autovacuum_freeze_max_age')::text,
                     (SELECT option_value FROM pg_options_to_table(c.reloptions)
-                     WHERE option_name = 'autovacuum_vacuum_max_threshold')::text
+                     WHERE option_name = 'autovacuum_vacuum_max_threshold')::text,
+                    array_remove(ARRAY[
+                        CASE WHEN c.relrowsecurity THEN 'row-level security' END,
+                        CASE WHEN pt.partexprs IS NOT NULL THEN 'partition key expression' END,
+                        CASE WHEN EXISTS (SELECT FROM unnest(pt.partclass) k
+                            JOIN pg_opclass opc ON opc.oid = k WHERE NOT opc.opcdefault)
+                            THEN 'partition key operator class' END,
+                        CASE WHEN EXISTS (SELECT FROM unnest(pt.partattrs,pt.partcollation) k(att,coll)
+                            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.att
+                            WHERE a.attcollation <> k.coll) THEN 'partition key collation' END
+                    ], NULL),
+                    (SELECT CASE WHEN COALESCE(to_jsonb(d)->>'datlocprovider', 'c') = 'c'
+                            AND d.datcollate IN ('C','POSIX') AND d.datctype IN ('C','POSIX')
+                        THEN 'C' ELSE format('%s:%s/%s', COALESCE(to_jsonb(d)->>'datlocprovider','c'),
+                            COALESCE(to_jsonb(d)->>'datlocale',to_jsonb(d)->>'daticulocale', d.datcollate::text), d.datctype) END
+                     FROM pg_database d WHERE d.datname = current_database()),
+                    (inh.inhparent IS NOT NULL AND NOT c.relispartition)
+                        OR (c.relkind = 'r' AND EXISTS (SELECT FROM pg_inherits i WHERE i.inhparent = c.oid))
              FROM pg_class c
              JOIN pg_namespace n ON n.oid = c.relnamespace
              LEFT JOIN pg_inherits inh ON inh.inhrelid = c.oid
@@ -207,6 +246,11 @@ async fn scan_schemas(
             .unwrap_or_default();
 
         let is_hypertable = hypertable_names.contains(&(schema.clone(), relation.clone()));
+        let mut planner_limitations: Vec<String> = row.get(18);
+        // Hypertable chunk inheritance is represented by the aggregated heap model.
+        if !is_hypertable && row.get::<_, bool>(20) {
+            planner_limitations.push("ordinary inheritance".into());
+        }
         by_oid.insert(
             oid,
             proto::RelationSchemaSnapshot {
@@ -221,6 +265,10 @@ async fn scan_schemas(
                 partition_of_schema: parent_schema.unwrap_or_default(),
                 partition_of_relation: parent_relation.unwrap_or_default(),
                 partition_bounds,
+                planner_limitations,
+                database_collation: row.get(19),
+                checks: Vec::new(),
+                checks_incomplete: false,
                 columns: Vec::new(),
                 indexes: Vec::new(),
                 partitions: Vec::new(),
@@ -252,8 +300,15 @@ async fn scan_schemas(
                     NOT a.attnotnull,
                     COALESCE(pg_get_expr(ad.adbin, ad.adrelid), '')::text,
                     COALESCE(col_description(a.attrelid, a.attnum), '')::text,
-                    invalid_nn.oid IS NOT NULL
+                    invalid_nn.oid IS NOT NULL,
+                    a.attidentity::text, a.attgenerated::text,
+                    CASE WHEN a.attcollation <> typ.typcollation THEN
+                        CASE WHEN cn.nspname = 'pg_catalog' THEN coll.collname::text
+                        ELSE format('%I.%I', cn.nspname, coll.collname) END ELSE '' END
              FROM pg_attribute a
+             JOIN pg_type typ ON typ.oid = a.atttypid
+             LEFT JOIN pg_collation coll ON coll.oid = a.attcollation
+             LEFT JOIN pg_namespace cn ON cn.oid = coll.collnamespace
              LEFT JOIN pg_attrdef ad
                ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
              LEFT JOIN pg_constraint invalid_nn
@@ -277,7 +332,39 @@ async fn scan_schemas(
                 default_expr: row.get(5),
                 comment: row.get(6),
                 not_null_unvalidated: row.get(7),
+                identity: row.get(8),
+                generated: row.get(9),
+                collation: row.get(10),
             });
+        }
+    }
+
+    let enforced = if ctx.caps.pg_version.0 >= 18 {
+        "con.conenforced"
+    } else {
+        "true"
+    };
+    let checks = ctx.querier.query(
+        &format!("SELECT conrelid::int8, conname::text, pg_get_expr(conbin, conrelid), convalidated, connoinherit
+         FROM pg_constraint con WHERE contype = 'c' AND conrelid::int8 = ANY($1::int8[])
+           AND {enforced}
+         ORDER BY conrelid, conname"), &[&by_oid.keys().copied().collect::<Vec<_>>()],
+    ).await?;
+    for row in checks {
+        let Some(rel) = by_oid.get_mut(&row.get::<_, i64>(0)) else {
+            continue;
+        };
+        let expression: String = row.get(2);
+        let validated = row.get(3);
+        if exportable_check(&expression) {
+            rel.checks.push(proto::TableCheckDef {
+                name: row.get(1),
+                expression,
+                validated,
+                no_inherit: row.get(4),
+            });
+        } else if validated {
+            rel.checks_incomplete = true;
         }
     }
 
@@ -294,11 +381,6 @@ async fn scan_schemas(
         }
     }
 
-    let not_enforced = if ctx.caps.pg_version.0 >= 18 {
-        "NOT con.conenforced"
-    } else {
-        "false"
-    };
     let fks = ctx
         .querier
         .query(
@@ -316,8 +398,9 @@ async fn scan_schemas(
                     ARRAY(SELECT a.attname::text
                           FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, pos)
                           JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
-                          ORDER BY k.pos), {not_enforced}
+                          ORDER BY k.pos), NOT {enforced}, COALESCE(backing.relname::text,'')
              FROM pg_constraint con
+             LEFT JOIN pg_class backing ON backing.oid = con.conindid
              JOIN pg_class fc ON fc.oid = con.confrelid
              JOIN pg_namespace fns ON fns.oid = fc.relnamespace
              WHERE con.contype = 'f' AND con.conrelid::int8 = ANY($1::int8[])
@@ -337,6 +420,7 @@ async fn scan_schemas(
                 inherited: row.get(5),
                 ref_columns: row.get(6),
                 not_enforced: row.get(7),
+                ref_index: row.get(8),
             });
         }
     }
@@ -398,10 +482,16 @@ const INDEX_QUERY: &str = "SELECT x.indrelid::int8,
               ON att.attrelid = x.indrelid AND att.attnum = k.attnum AND k.attnum <> 0
             WHERE k.ordinality <= x.indnkeyatts
         ), ARRAY[]::text[])::text[],
-        x.indisexclusion, x.indimmediate
+        x.indisexclusion, x.indimmediate,
+        EXISTS (SELECT FROM pg_constraint c WHERE c.conindid = ic.oid AND c.contype IN ('p','u','x')),
+        COALESCE(pn.nspname::text,''), COALESCE(pi.relname::text,''),
+        EXISTS (SELECT FROM pg_constraint c WHERE c.conindid = ic.oid AND c.contype = 'f')
  FROM pg_index x
  JOIN pg_class ic ON ic.oid = x.indexrelid
  JOIN pg_am am ON am.oid = ic.relam
+ LEFT JOIN pg_inherits inh ON inh.inhrelid = ic.oid
+ LEFT JOIN pg_class pi ON pi.oid = inh.inhparent
+ LEFT JOIN pg_namespace pn ON pn.oid = pi.relnamespace
  WHERE x.indrelid::int8 = ANY($1::int8[])
  ORDER BY x.indrelid, x.indexrelid";
 
@@ -418,12 +508,31 @@ fn decode_index(row: &tokio_postgres::Row) -> Option<proto::TableIndexDef> {
         key_columns: row.try_get(8).unwrap_or_default(),
         is_exclusion: row.try_get(9).unwrap_or(false),
         is_immediate: Some(row.get(10)),
+        constraint_backed: Some(row.get(11)),
+        parent_schema: row.get(12),
+        parent_index: row.get(13),
+        referenced_by_fk: row.get(14),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_expressions_with_private_literals_are_withheld() {
+        assert!(exportable_check(
+            "status IS NOT NULL AND count BETWEEN 0 AND 1"
+        ));
+        for expression in [
+            "id = 123456",
+            "amount < 1.5",
+            "name = 'private'",
+            "flags = B'1'",
+        ] {
+            assert!(!exportable_check(expression), "{expression}");
+        }
+    }
 
     #[tokio::test]
     async fn missing_index_definition_is_skipped() {
@@ -468,7 +577,10 @@ mod tests {
                  ALTER TABLE pgeye_keycols ADD CONSTRAINT pgeye_keycols_excl
                      EXCLUDE USING gist (r WITH &&);
                  ALTER TABLE pgeye_keycols ADD CONSTRAINT pgeye_keycols_pkey
-                     PRIMARY KEY (a) DEFERRABLE;",
+                     PRIMARY KEY (a) DEFERRABLE;
+                 CREATE UNIQUE INDEX pgeye_keycols_u ON pgeye_keycols(c);
+                 CREATE TEMP TABLE pgeye_refs (c int REFERENCES pgeye_keycols(c));
+                 CREATE UNIQUE INDEX pgeye_keycols_unused ON pgeye_keycols(c);",
             )
             .await
             .unwrap();
@@ -491,5 +603,7 @@ mod tests {
         assert_eq!(expr.is_immediate, Some(true));
         assert!(indexes[2].is_primary);
         assert_eq!(indexes[2].is_immediate, Some(false));
+        assert!(indexes[3].referenced_by_fk);
+        assert!(!indexes[4].referenced_by_fk);
     }
 }
