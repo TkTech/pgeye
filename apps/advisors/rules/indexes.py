@@ -34,6 +34,7 @@ class CatalogIndex(TypedDict, total=False):
     columns: list[str]
     key_columns: list[str]
     is_primary: bool
+    is_immediate: bool
     is_unique: bool
     is_valid: bool
     is_exclusion: bool

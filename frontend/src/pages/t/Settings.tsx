@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
@@ -9,6 +9,8 @@ import {
   useDeleteTarget,
 } from '@/lib/generated/targets/targets';
 import type { TargetOut } from '@/lib/generated/models';
+import { Modal } from '@/components/common/Modal';
+import { useModal } from '@/contexts/ModalStackContext';
 import { PageHeader } from '@/components/common/PageHeader';
 import { CopyButton } from '@/components/common/CopyButton';
 import { DetailCard } from '@/components/common/DetailCard';
@@ -27,7 +29,8 @@ function TargetSettings({ targetId }: { targetId: string }) {
   const { data: target } = useGetTarget<TargetOut>(targetId);
   const rotate = useRotateToken<Error>();
   const remove = useDeleteTarget<Error>();
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useModal();
+  const promptId = useId();
   const [action, setAction] = useState<'rotate' | 'delete'>('rotate');
   const mutation = action === 'rotate' ? rotate : remove;
   const label = action === 'rotate'
@@ -37,13 +40,13 @@ function TargetSettings({ targetId }: { targetId: string }) {
   function confirmAction(next: 'rotate' | 'delete') {
     (next === 'rotate' ? rotate : remove).reset();
     setAction(next);
-    dialog.current?.showModal();
+    dialog.open();
   }
 
   function submit() {
     mutation.mutate({ targetId }, {
       onSuccess: () => {
-        dialog.current?.close();
+        dialog.close();
         void qc.invalidateQueries();
         if (action === 'delete') navigate('/targets');
       },
@@ -95,28 +98,14 @@ function TargetSettings({ targetId }: { targetId: string }) {
           </button>
         </DetailCard>
       </div>
-      <dialog
-        ref={dialog}
-        aria-labelledby="target-action-title"
-        aria-describedby="target-action-prompt"
-        className="border rounded p-4 bg-body text-body"
-        onCancel={(event) => { if (mutation.isPending) event.preventDefault(); }}
-      >
-        <h2 id="target-action-title" className="h5">{label}</h2>
-        <p id="target-action-prompt">
-          {action === 'rotate' ? t('targets.detail.rotateConfirm') : t('targets.detail.deleteConfirm')}
-        </p>
-        {mutation.isError && (
-          <div role="alert" className="alert alert-danger">
-            {mutation.error.message || t('common.unavailable')}
-          </div>
-        )}
-        <div className="d-flex justify-content-end gap-2">
+      <Modal modal={dialog} title={label} describedBy={promptId}
+        onDismiss={() => { if (!mutation.isPending) dialog.close(); }}
+        footer={<div className="d-flex justify-content-end gap-2">
           <button
             type="button"
             className="btn btn-outline-secondary"
             disabled={mutation.isPending}
-            onClick={() => dialog.current?.close()}
+            onClick={() => dialog.close()}
           >
             {t('common.cancel')}
           </button>
@@ -128,8 +117,18 @@ function TargetSettings({ targetId }: { targetId: string }) {
           >
             {label}
           </button>
+        </div>}>
+        <div className="p-3">
+          <p id={promptId} className="mb-0">
+            {action === 'rotate' ? t('targets.detail.rotateConfirm') : t('targets.detail.deleteConfirm')}
+          </p>
+          {mutation.isError && (
+            <div role="alert" className="alert alert-danger mt-3 mb-0">
+              {mutation.error.message || t('common.unavailable')}
+            </div>
+          )}
         </div>
-      </dialog>
+      </Modal>
     </>
   );
 }

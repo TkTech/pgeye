@@ -134,10 +134,11 @@ def index_def(
     """
     key_sql = ", ".join(k or "lower(email)" for k in keys)
     include_sql = f" INCLUDE ({', '.join(include)})" if include else ""
+    kind = "UNIQUE INDEX" if is_unique else "INDEX"
     index: CatalogIndex = {
         "index_name": name,
         "definition": definition
-        or f"CREATE INDEX {name} ON public.{relation} USING btree ({key_sql})" + include_sql,
+        or f"CREATE {kind} {name} ON public.{relation} USING btree ({key_sql})" + include_sql,
         "is_unique": is_unique,
         "is_primary": is_primary,
         "is_valid": is_valid,
@@ -148,6 +149,8 @@ def index_def(
     }
     if legacy:
         del index["key_columns"], index["is_exclusion"]
+    else:
+        index["is_immediate"] = True
     return index
 
 

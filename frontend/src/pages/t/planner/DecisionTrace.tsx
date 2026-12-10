@@ -46,6 +46,7 @@ function Comparison({ event }: { event: TraceEvent }) {
         {[
           [t('planner.startupCost'), event.startup_cost, event.alternative_startup_cost],
           [t('planner.totalCost'), event.total_cost, event.alternative_cost],
+          [t('planner.estimatedRows'), event.rows, undefined],
           [t('planner.orderKeys'), event.order_keys, event.alternative_order_keys],
           [t('planner.outerRelations'), event.required_outer, event.alternative_required_outer],
         ].map(([label, a, b]) => <tr key={label}><th scope="row">{label}</th>
@@ -63,6 +64,7 @@ function Events({ events }: { events: TraceEvent[] }) {
       : e.kind === 'path' ? <>{pathName(e.path)} · {e.decision} · {cost(e.total_cost)}</>
       : e.kind === 'relation' ? <>{t('planner.catalogLookup')} · {e.name}</>
       : <>{e.function ?? t('planner.selectivity')} · {e.columns?.join(', ') ?? e.operator} {e.fraction != null && cost(e.fraction * 100) + '%'}</>}
+    {e.kind === 'path' && e.rows != null && <span className="text-secondary"> · {t('planner.tableRows', { rows: cost(e.rows) })}</span>}
     {e.index && <code className="d-block">{e.index}</code>}
   </li>)}</ol>;
 }

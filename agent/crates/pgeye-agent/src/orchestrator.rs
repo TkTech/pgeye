@@ -792,6 +792,78 @@ mod tests {
             assert_eq!(schemas, ["public"], "{source}");
         }
     }
+    #[tokio::test]
+    async fn captures_planner_schema_metadata() {
+        let Ok(dsn) = std::env::var("PGEYE_TEST_PLAIN_DSN") else {
+            return;
+        };
+        let (owner, connection) = tokio_postgres::connect(&dsn, NoTls).await.unwrap();
+        tokio::spawn(connection);
+        let schema = format!("fidelity_{}", uuid::Uuid::new_v4().simple());
+        let version: i32 = owner
+            .query_one("SELECT current_setting('server_version_num')::integer", &[])
+            .await
+            .unwrap()
+            .get(0);
+        let virtual_col = if version >= 180000 {
+            ", v int GENERATED ALWAYS AS (n+1) VIRTUAL"
+        } else {
+            ""
+        };
+        owner
+            .batch_execute(&format!(
+                r#"
+            CREATE SCHEMA {schema};
+            CREATE TABLE {schema}.items (
+                id int GENERATED ALWAYS AS IDENTITY, n int DEFAULT 41 CHECK (n >= 0),
+                total int GENERATED ALWAYS AS (n+1) STORED, label text COLLATE "C"
+                CHECK (label <> 'private-fixture') {virtual_col}
+            );
+            ALTER TABLE {schema}.items ENABLE ROW LEVEL SECURITY;
+            CREATE TABLE {schema}.events (k int, v int) PARTITION BY HASH(k, abs(v));
+            CREATE TABLE {schema}.words (k text) PARTITION BY RANGE(k text_pattern_ops);
+            CREATE TABLE {schema}.words_parent(k int);
+            CREATE TABLE {schema}.child () INHERITS ({schema}.words_parent);
+        "#
+            ))
+            .await
+            .unwrap();
+        let mut agent = test_agent(&dsn, vec![database_name(&dsn).await]).await;
+        let (batch, _) = agent.run_cycle(&[Cadence::Full]).await;
+        owner
+            .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
+        let table = |name: &str| {
+            batch
+                .relation_schemas
+                .iter()
+                .find(|r| r.schema == schema && r.relation == name)
+                .unwrap()
+        };
+        let items = table("items");
+        assert_eq!(items.columns[0].identity, "a");
+        assert_eq!(items.columns[1].default_expr, "41");
+        assert_eq!(items.columns[2].generated, "s");
+        assert_eq!(items.columns[3].collation, "C");
+        if version >= 180000 {
+            assert_eq!(items.columns[4].generated, "v");
+        }
+        assert_eq!(items.checks.len(), 1);
+        assert!(items.checks[0].expression.contains("n >= 0"));
+        assert!(items.checks_incomplete);
+        assert!(!format!("{items:?}").contains("private-fixture"));
+        for (name, limitation) in [
+            ("items", "row-level security"),
+            ("events", "partition key expression"),
+            ("words", "partition key operator class"),
+            ("words_parent", "ordinary inheritance"),
+            ("child", "ordinary inheritance"),
+        ] {
+            assert_eq!(table(name).planner_limitations, [limitation], "{name}");
+        }
+    }
+
     /// Advance the transaction clock between two scans of an unchanged table.
     #[tokio::test]
     async fn transaction_age_advances_without_resending_the_schema() {

@@ -455,6 +455,9 @@ message TableColumn {
   string default_expr = 5;         // pg_get_expr(adbin, adrelid); may be empty
   string comment = 6;
   bool not_null_unvalidated = 7; // PostgreSQL 18+ allows NOT NULL NOT VALID.
+  string identity = 8; // attidentity: a (always) or d (by default).
+  string generated = 9; // attgenerated: s (stored) or v (virtual).
+  string collation = 10; // Empty for the type's default collation.
 }
 
 message TableIndexDef {
@@ -470,12 +473,23 @@ message TableIndexDef {
   repeated string key_columns = 8;
   bool   is_exclusion = 9;         // pg_index.indisexclusion
   optional bool is_immediate = 10;  // pg_index.indimmediate; absent on older agents
+  optional bool constraint_backed = 11;
+  string parent_schema = 12;
+  string parent_index = 13;
+  bool referenced_by_fk = 14;
 }
 
 message TablePartitionChild {
   string schema = 1;
   string relation = 2;
   string bounds = 3;               // pg_get_expr(relpartbound, oid)
+}
+
+message TableCheckDef {
+  string name = 1;
+  string expression = 2;
+  bool validated = 3;
+  bool no_inherit = 4;
 }
 
 message RelationSchemaSnapshot {
@@ -518,6 +532,10 @@ message RelationSchemaSnapshot {
   // dedicated hypertable layout for this table; the matching
   // HypertableSnapshot row carries the actual size / compression data.
   bool   is_hypertable = 40;
+  repeated string planner_limitations = 41;
+  string database_collation = 42;
+  repeated TableCheckDef checks = 43;
+  bool checks_incomplete = 44;
 }
 
 message ForeignKeyDef {
@@ -528,6 +546,7 @@ message ForeignKeyDef {
   bool inherited = 5;
   repeated string ref_columns = 6;
   bool not_enforced = 7; // PostgreSQL 18+ NOT ENFORCED foreign key.
+  string ref_index = 8;
 }
 
 // ---------------------------------------------------------------------------

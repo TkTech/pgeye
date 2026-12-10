@@ -378,6 +378,7 @@ MAX_COLUMNS_PER_RELATION = 500
 MAX_INDEXES_PER_RELATION = 200
 MAX_PARTITIONS_PER_RELATION = 5000
 MAX_FOREIGN_KEYS_PER_RELATION = 200
+MAX_CHECKS_PER_RELATION = 200
 AUTOVACUUM_OVERRIDES = (
     "autovacuum_vacuum_max_threshold",
     "autovacuum_vacuum_threshold",
@@ -411,6 +412,20 @@ def _schema_snapshot_payload(s: pgeye_pb2.RelationSchemaSnapshot) -> dict[str, o
         )
     return {
         "table_comment": s.table_comment,
+        "planner_metadata": {
+            "limitations": list(s.planner_limitations),
+            "checks_incomplete": s.checks_incomplete or len(s.checks) > MAX_CHECKS_PER_RELATION,
+            "checks": [
+                {
+                    "name": c.name,
+                    "expression": c.expression,
+                    "validated": c.validated,
+                    "no_inherit": c.no_inherit,
+                }
+                for c in s.checks[:MAX_CHECKS_PER_RELATION]
+            ],
+            "collation": s.database_collation,
+        },
         "is_partitioned": s.is_partitioned,
         "is_hypertable": s.is_hypertable,
         "partition_strategy": display_label(
@@ -435,6 +450,9 @@ def _schema_snapshot_payload(s: pgeye_pb2.RelationSchemaSnapshot) -> dict[str, o
                 "nullable": c.nullable,
                 **({"not_null_unvalidated": True} if c.not_null_unvalidated else {}),
                 "default_expr": c.default_expr,
+                **({"identity": c.identity} if c.identity else {}),
+                **({"generated": c.generated} if c.generated else {}),
+                **({"collation": c.collation} if c.collation else {}),
                 "comment": c.comment,
             }
             for c in s.columns[:MAX_COLUMNS_PER_RELATION]
@@ -449,6 +467,13 @@ def _schema_snapshot_payload(s: pgeye_pb2.RelationSchemaSnapshot) -> dict[str, o
                 "method": i.method,
                 "columns": list(i.columns),
                 "is_exclusion": i.is_exclusion,
+                **({"referenced_by_fk": True} if i.referenced_by_fk else {}),
+                **({"constraint": i.constraint_backed} if i.HasField("constraint_backed") else {}),
+                **(
+                    {"parent_schema": i.parent_schema, "parent_index": i.parent_index}
+                    if i.parent_index
+                    else {}
+                ),
                 **({"is_immediate": i.is_immediate} if i.HasField("is_immediate") else {}),
                 **({"key_columns": list(i.key_columns)} if i.key_columns else {}),
             }
@@ -465,6 +490,7 @@ def _schema_snapshot_payload(s: pgeye_pb2.RelationSchemaSnapshot) -> dict[str, o
                 "ref_schema": fk.ref_schema,
                 "ref_relation": fk.ref_relation,
                 "inherited": fk.inherited,
+                **({"ref_index": fk.ref_index} if fk.ref_index else {}),
                 **({"not_enforced": True} if fk.not_enforced else {}),
                 **({"ref_columns": list(fk.ref_columns)} if fk.ref_columns else {}),
             }
@@ -567,6 +593,7 @@ def _upsert_relation_schemas(
         update_fields=[
             "sampled_at",
             "table_comment",
+            "planner_metadata",
             "is_partitioned",
             "is_hypertable",
             "partition_strategy",

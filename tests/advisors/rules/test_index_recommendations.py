@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+import pgwhatif
 import pytest
 from asgiref.sync import async_to_sync, sync_to_async
 from django.db import connection
@@ -22,12 +23,7 @@ from apps.advisors.rules.base import REGISTRY
 from apps.advisors.rules.index_recommendations import RULE_KEY
 from apps.advisors.rules.indexes import CatalogIndex
 from apps.collection.api.index_recommendations import partition_commands
-from apps.collection.api.planner import (
-    PlannerCatalogOut,
-    PlannerParent,
-    PlannerPartition,
-    PlannerRelation,
-)
+from apps.collection.api.planner import PlannerCatalogOut
 from apps.collection.models import (
     RelationColumnStats,
     RelationIdentity,
@@ -54,6 +50,7 @@ def seed_workload(target: Target, sql: str, indexes: list[CatalogIndex]) -> Rela
     target.server_version_num = 180002
     target.save(update_fields=["server_version_num"])
     row = RelationSchemaSnapshot.objects.create(
+        planner_metadata={"collation": "C"},
         target=target,
         database="app",
         schema="public",
@@ -257,6 +254,7 @@ def test_partitioned_parent_recommends_one_index_and_replays_leaf_scans(
     parent.save()
     now = timezone.now()
     RelationSchemaSnapshot.objects.create(
+        planner_metadata={"collation": "C"},
         target=target,
         database="app",
         schema="public",
@@ -416,16 +414,20 @@ def test_partition_commands_build_a_valid_multilevel_index() -> None:
         ("leaf", "branch", None),
     ]:
         rows.append(
-            PlannerRelation(
-                schema_name=schema,
+            pgwhatif.Relation(
+                schema=schema,
                 name=name,
                 rows=0,
                 pages=0,
                 catalog_tuples=0,
                 catalog_pages=0,
                 all_visible_pages=0,
-                partition_by=PlannerPartition(strategy="range", columns=[key]) if key else None,
-                partition_parent=PlannerParent(schema_name=schema, name=parent, bounds="DEFAULT")
+                partition_by=pgwhatif.PartitionKey(strategy="range", columns=[key])
+                if key
+                else None,
+                partition_parent=pgwhatif.PartitionParent(
+                    schema=schema, name=parent, bounds="DEFAULT"
+                )
                 if parent
                 else None,
                 foreign_keys=[],
@@ -433,7 +435,7 @@ def test_partition_commands_build_a_valid_multilevel_index() -> None:
                 columns=[],
             )
         )
-    catalog = PlannerCatalogOut(version=18, settings={}, warnings=[], relations=rows)
+    catalog = PlannerCatalogOut(snapshot=pgwhatif.Snapshot(version=18, relations=rows), warnings=[])
     change = addition(schema, "root", ("id",), set(), ("day",))
     with connection.cursor() as cursor:
         cursor.execute(f"CREATE SCHEMA {schema}")

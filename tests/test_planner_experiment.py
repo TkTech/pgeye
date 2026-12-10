@@ -26,6 +26,7 @@ async def test_planner_catalog_scopes_relations_and_excludes_sampled_values(
     now = timezone.now()
     for database, schema in (("shop", "sales"), ("shop", "private"), ("other", "sales")):
         await RelationSchemaSnapshot.objects.acreate(
+            planner_metadata={"collation": "C"},
             target=target,
             database=database,
             schema=schema,
@@ -36,6 +37,12 @@ async def test_planner_catalog_scopes_relations_and_excludes_sampled_values(
                 for name in ("id", "account")
             ],
         )
+    response = await authed_client.post(
+        f"/api/collection/{target.pk}/planner/catalog",
+        {"database": "shop", "references": []},
+        content_type="application/json",
+    )
+    assert response.json()["snapshot"]["database_collation"] == "C"
     ident = await RelationIdentity.objects.acreate(
         target=target, database="shop", schema="sales", relation="orders"
     )
@@ -75,11 +82,11 @@ async def test_planner_catalog_scopes_relations_and_excludes_sampled_values(
         ],
     )
     url = f"/api/collection/{target.pk}/planner/catalog"
-    payload = {"database": "shop", "references": [{"schema_name": "sales", "name": "orders"}]}
+    payload = {"database": "shop", "references": [{"schema": "sales", "name": "orders"}]}
     response = await authed_client.post(url, payload, content_type="application/json")
     assert response.status_code == 200, response.content
-    (relation,) = response.json()["relations"]
-    assert (relation["schema_name"], relation["rows"], relation["pages"]) == ("sales", 2000, 64)
+    (relation,) = response.json()["snapshot"]["relations"]
+    assert (relation["schema"], relation["rows"], relation["pages"]) == ("sales", 2000, 64)
     assert relation["all_visible_pages"] == 10
     assert relation["columns"][0]["n_distinct"] == -1
     (stats,) = relation["extended_statistics"]
@@ -89,6 +96,9 @@ async def test_planner_catalog_scopes_relations_and_excludes_sampled_values(
     ]
     assert b"private sample" not in response.content
     assert b"most_common_vals" not in response.content
+    databases = await authed_client.get(f"/api/collection/{target.pk}/planner/databases")
+    assert [entry["database"] for entry in databases.json()] == ["other", "shop"]
+    assert all(entry["schema_sampled_at"] for entry in databases.json())
     names = await authed_client.get(
         f"/api/collection/{target.pk}/planner/completions", {"database": "shop"}
     )
@@ -96,11 +106,11 @@ async def test_planner_catalog_scopes_relations_and_excludes_sampled_values(
     assert names.json() == {"tables": [], "schemas": ["private", "sales"]}
     endpoint = f"/api/collection/{target.pk}/planner/completions"
     names = await authed_client.get(
-        endpoint, {"database": "shop", "schema_name": "sales", "prefix": "ORD"}
+        endpoint, {"database": "shop", "schema": "sales", "prefix": "ORD"}
     )
-    assert names.json()["tables"] == [{"schema_name": "sales", "name": "orders", "columns": []}]
+    assert names.json()["tables"] == [{"schema": "sales", "name": "orders", "columns": []}]
     columns = await authed_client.get(
-        endpoint, {"database": "shop", "schema_name": "sales", "table": "orders"}
+        endpoint, {"database": "shop", "schema": "sales", "table": "orders"}
     )
     assert columns.json()["tables"][0]["columns"] == ["id", "account"]
     await authed_client.alogout()
@@ -112,6 +122,7 @@ async def test_planner_rejects_incomplete_partition_hierarchy(
     authed_client: AsyncClient, target: Target
 ) -> None:
     parent = await RelationSchemaSnapshot.objects.acreate(
+        planner_metadata={"collation": "C"},
         target=target,
         database="shop",
         schema="public",
@@ -128,6 +139,7 @@ async def test_planner_rejects_incomplete_partition_hierarchy(
     assert missing.status_code == 422
     assert "events_1" in missing.json()["detail"]
     await RelationSchemaSnapshot.objects.acreate(
+        planner_metadata={"collation": "C"},
         target=target,
         database="shop",
         schema="public",
@@ -151,6 +163,7 @@ async def test_hypertable_models_chunk_totals_without_partition_bounds(
 ) -> None:
     now = timezone.now()
     await RelationSchemaSnapshot.objects.acreate(
+        planner_metadata={"collation": "C"},
         target=target,
         database="shop",
         schema="public",
@@ -181,7 +194,7 @@ async def test_hypertable_models_chunk_totals_without_partition_bounds(
         content_type="application/json",
     )
     assert response.status_code == 200, response.content
-    (relation,) = response.json()["relations"]
+    (relation,) = response.json()["snapshot"]["relations"]
     assert (relation["rows"], relation["pages"], relation["all_visible_pages"]) == (240, 10, 10)
     assert relation["partition_by"] is None
     assert any("chunk pruning" in warning for warning in response.json()["warnings"])
@@ -200,7 +213,7 @@ async def test_primary_key_metadata(
     )
     if immediate is not None:
         index.is_immediate = immediate
-    wire = pgeye_pb2.RelationSchemaSnapshot(indexes=[index])
+    wire = pgeye_pb2.RelationSchemaSnapshot(database_collation="C", indexes=[index])
     await RelationSchemaSnapshot.objects.acreate(
         target=target,
         database="shop",
@@ -214,16 +227,18 @@ async def test_primary_key_metadata(
         {"database": "shop", "references": [{"name": "orders"}]},
         content_type="application/json",
     )
+    if immediate is None:
+        assert result.status_code == 422
+        return
     assert result.status_code == 200, result.content
-    captured = result.json()["relations"][0]["indexes"][0]
-    assert captured["primary"] is (immediate is not None)
-    assert captured["immediate"] is (immediate is not False)
-    warnings = result.json()["warnings"]
-    assert any("deferrable" in warning for warning in warnings) is (immediate is None)
+    captured = result.json()["snapshot"]["relations"][0]["indexes"][0]
+    assert captured["primary"] and captured["immediate"] is immediate
 
 
 async def test_planner_constraint_metadata(authed_client: AsyncClient, target: Target) -> None:
-    wire = pgeye_pb2.RelationSchemaSnapshot()
+    wire = pgeye_pb2.RelationSchemaSnapshot(
+        database_collation="C",
+    )
     wire.columns.add(name="during", data_type="daterange", not_null_unvalidated=True)
     wire.indexes.add(
         index_name="history_pkey",
@@ -264,7 +279,7 @@ async def test_planner_constraint_metadata(authed_client: AsyncClient, target: T
     )
     assert response.status_code == 200, response.content
     result = response.json()
-    table = result["relations"][0]
+    table = result["snapshot"]["relations"][0]
     assert table["columns"][0]["nullable"] is True
     assert table["indexes"] == []
     assert [fk["name"] for fk in table["foreign_keys"]] == ["parent_fk"]

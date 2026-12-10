@@ -479,6 +479,7 @@ class RelationSchemaSnapshot(models.Model):
     schema = models.CharField(max_length=200)
     relation = models.CharField(max_length=200)
 
+    planner_metadata = models.JSONField(default=dict, db_default={}, blank=True)
     table_comment = models.TextField(blank=True)
     is_partitioned = models.BooleanField(default=False)
     partition_strategy = models.CharField(max_length=16, blank=True)

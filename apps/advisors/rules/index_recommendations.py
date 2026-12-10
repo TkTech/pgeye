@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -24,7 +25,7 @@ from apps.advisors.index_replay import (
     candidate_keys,
     check_deadline,
     compare,
-    simulate,
+    relation_key,
 )
 from apps.advisors.levels import Level
 from apps.advisors.models import Finding, FindingIgnore, IndexRecommendationEvidence
@@ -46,6 +47,8 @@ from apps.collection.models import (
 from ._helpers import counter_totals
 from .base import REGISTRY, Observation, RuleContext, catalog_subject, relation_ref, rule
 from .indexes import CatalogIndex, UnusedIndexParams, _covers_fk, unused_index
+
+log = logging.getLogger(__name__)
 
 RULE_KEY = "index.recommendation"
 MAX_QUERIES = 12
@@ -73,10 +76,10 @@ class Recommendation(Observation):
         by_query = {}
         warnings = set()
         for q in self.samples:
-            key = tuple((r.schema_name, r.name) for r in q.catalog.relations)
+            key = tuple(relation_key(r) for r in q.catalog.snapshot.relations)
             if key not in by_table:
                 by_table[key] = len(catalogs)
-                catalogs.append(q.catalog.model_dump())
+                catalogs.append(q.catalog.model_dump(mode="json"))
             by_query[str(q.fingerprint)] = by_table[key]
             warnings.update([*q.catalog.warnings, *q.baseline.warnings])
         IndexRecommendationEvidence.objects.update_or_create(
@@ -149,7 +152,7 @@ def candidates(
     table = (row.schema, row.relation)
     keys: dict[Candidate, None] = {}
     for sample in samples:
-        rel = next(r for r in sample.catalog.relations if (r.schema_name, r.name) == table)
+        rel = sample.catalog.snapshot.relation(row.relation, schema=row.schema)
         keys.update(dict.fromkeys(candidate_keys(sample, rel)))
     allow_omit = (
         complete
@@ -245,14 +248,13 @@ def evaluate_table(
     usage_params: UnusedIndexParams,
 ) -> Iterable[Observation]:
     table = (row.schema, row.relation)
-    as_of_ms = int(ctx.now.timestamp() * 1000)
     trials = []
     plain_costs: dict[tuple[tuple[str, ...], tuple[str, ...]], float] = {}
     complete = not gap.statements and len(samples) == total_queries
     for change in candidates(row, samples, complete, occupied, unused):
         if any(catalog_subject(row.database, *table, name) in ignored for name in change.omit):
             continue
-        queries = compare(samples, table, [change], as_of_ms, deadline)
+        queries = compare(samples, table, [change], deadline)
         if not queries or any(q.after > q.before for q in queries):
             continue
         before = sum(q.before * q.calls for q in queries)
@@ -294,7 +296,7 @@ def evaluate_table(
         together = [*selected, change]
         if not keeps_foreign_keys(row, together):
             continue
-        combined = compare(samples, table, together, as_of_ms, deadline) if selected else queries
+        combined = compare(samples, table, together, deadline) if selected else queries
         if not combined or any(
             previous is None or q.after > min(previous, alone.after)
             for previous, alone, q in zip(best_costs, queries, combined, strict=True)
@@ -336,7 +338,7 @@ def evaluate_table(
                 ),
                 "since": ctx.since(min(WINDOW_MINUTES, ctx.history_minutes)).isoformat(),
                 "until": ctx.now.isoformat(),
-                "version": samples[0].catalog.version,
+                "version": samples[0].catalog.snapshot.version,
                 "unused_bytes": unused.get(change.index_name, 0),
                 **({"unused_policy": usage_params.model_dump()} if change.omit else {}),
             },
@@ -435,10 +437,9 @@ def index_recommendations(ctx: RuleContext[RecommendationParams]) -> Iterable[Ob
             ctx.target,
             PlannerCatalogIn(
                 database=db,
-                references=[
-                    PlannerReference(name=name, schema_name=schema) for schema, name in tables
-                ],
+                references=[PlannerReference(name=name, schema=schema) for schema, name in tables],
             ),
+            as_of_ms=int(ctx.now.timestamp() * 1000),
             for_recommendation=True,
         )
 
@@ -456,10 +457,18 @@ def index_recommendations(ctx: RuleContext[RecommendationParams]) -> Iterable[Ob
             return None
         try:
             capture = catalog(db, tables)
-            if not set(tables).issubset({(r.schema_name, r.name) for r in capture.relations}):
+            if not set(tables).issubset({relation_key(r) for r in capture.snapshot.relations}):
                 return None
-            plan = simulate(capture, sql, int(ctx.now.timestamp() * 1000))
-        except (pgwhatif.PlanError, HttpError):
+            plan = pgwhatif.plan(sql, snapshot=capture.snapshot, mode="generic", trace=True)
+        except pgwhatif.PlanError as error:
+            if str(error) == "collation 100 is not included in the snapshot":
+                log.debug(
+                    "Skipping fingerprint %s on target %s: database collation unavailable",
+                    fp,
+                    ctx.target.pk,
+                )
+            return None
+        except HttpError:
             return None
         return Sample(fp, sql, calls, runtime, capture, plan)
 
@@ -586,7 +595,7 @@ def index_recommendations(ctx: RuleContext[RecommendationParams]) -> Iterable[Ob
         if any(
             (r.rows is None or r.pages is None) and not r.partition_by
             for s in samples
-            for r in s.catalog.relations
+            for r in s.catalog.snapshot.relations
         ):
             ctx.uncertain_subjects.update(pending)
             ctx.incomplete_databases.add(db)
@@ -598,8 +607,14 @@ def index_recommendations(ctx: RuleContext[RecommendationParams]) -> Iterable[Ob
                 calls,
                 len(group),
                 gaps.get(db, AttributionGap()),
-                {r.name for s in samples for r in s.catalog.relations}
-                | {ix.name for s in samples for r in s.catalog.relations for ix in r.indexes},
+                {r.name for s in samples for r in s.catalog.snapshot.relations}
+                | {
+                    ix.name
+                    for s in samples
+                    for r in s.catalog.snapshot.relations
+                    for ix in r.indexes or []
+                    if ix.name
+                },
                 removable[table],
                 ctx,
                 deadline,

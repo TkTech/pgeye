@@ -5,9 +5,9 @@
  * OpenAPI spec version: 1.0.0
  */
 
-export interface PlannerScalars {
+export interface ColumnStats {
   null_frac?: number | null;
-  n_distinct?: number | null;
   avg_width?: number | null;
+  n_distinct?: number | null;
   correlation?: number | null;
 }
