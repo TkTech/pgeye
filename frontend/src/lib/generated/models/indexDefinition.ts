@@ -4,12 +4,16 @@
  * pgeye API
  * OpenAPI spec version: 1.0.0
  */
+import type { IndexColumnStats } from './indexColumnStats';
 
 /**
- * A CREATE INDEX statement for a catalog or hypothetical index.
+ * Index DDL: CREATE INDEX or an index-backed ALTER TABLE ADD CONSTRAINT.
  */
 export interface IndexDefinition {
   definition: string;
+  tablespace_options?: string[] | null;
+  expression_stats?: IndexColumnStats[] | null;
+  valid?: boolean | null;
   rows?: number | null;
   pages?: number | null;
   tree_height?: number | null;

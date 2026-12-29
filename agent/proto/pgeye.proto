@@ -426,6 +426,7 @@ message RelationSizeSnapshot {
 }
 
 message IndexSizeSnapshot {
+  uint32 index_oid = 24;
   optional bool build_in_progress = 23;
   int64  sampled_at_unix_micros = 1;
   string database = 2;
@@ -477,6 +478,11 @@ message TableIndexDef {
   string parent_schema = 12;
   string parent_index = 13;
   bool referenced_by_fk = 14;
+  repeated string attribute_names = 16; // Catalog names by index key position, including expressions.
+  repeated string tablespace_options = 17;
+  bool has_tablespace = 18;
+  uint32 index_oid = 19; // Match expression statistics across independent catalog reads.
+  string exclusion_definition = 15; // ALTER TABLE ... ADD CONSTRAINT ... EXCLUDE, including its operators.
 }
 
 message TablePartitionChild {
@@ -536,6 +542,15 @@ message RelationSchemaSnapshot {
   string database_collation = 42;
   repeated TableCheckDef checks = 43;
   bool checks_incomplete = 44;
+  repeated string relation_options = 45;
+  string access_method = 46;
+  string partition_definition = 47;
+  repeated string rewrite_rules = 48;
+  repeated string database_tablespace_options = 49;
+  repeated string tablespace_options = 50;
+  bool has_tablespace = 51;
+  // Schemas containing a same-named relation omitted from the planner catalog.
+  repeated string unmodeled_schemas = 52;
 }
 
 message ForeignKeyDef {
@@ -618,6 +633,7 @@ message ColumnStatsSnapshot {
   repeated ExtendedStatistics extended_statistics = 11;
   // An absent source leaves the last successful extended sample intact.
   optional bool extended_stats_via_helper = 12;
+  uint32 index_oid = 13; // Nonzero for expression index statistics.
 
   // False when the agent read pg_stats directly rather than through the
   // helper. pg_stats filters rows by has_column_privilege, so without the

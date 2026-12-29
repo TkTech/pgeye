@@ -22,6 +22,10 @@ export interface Relation {
   all_visible_pages?: number | null;
   catalog_tuples?: number | null;
   catalog_pages?: number | null;
+  rewrite_rules?: string[] | null;
+  tablespace_options?: string[] | null;
+  access_method?: string | null;
+  reloptions?: string[] | null;
   indexes?: (CatalogIndex | IndexDefinition)[] | null;
   partition_by?: PartitionKey | null;
   partition_parent?: PartitionParent | null;

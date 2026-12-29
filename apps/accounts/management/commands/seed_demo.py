@@ -120,6 +120,7 @@ INDEXES = (
     ("customers", "customers_email_key", ("email",), True, 40, (5, 1.0), 3, 0.02),
     ("payments", "payments_pkey", ("id",), True, 22, (6, 0.02), 3, 0.02),
 )
+INDEX_OIDS = {ix[1]: oid for oid, ix in enumerate(INDEXES, start=16384)}
 ANALYZE_EVERY = (310, 520, 260, 700, 900, 430)
 
 CONN = "Connections and Authentication / Connection Settings"
@@ -296,6 +297,7 @@ def add_catalog(batch: IngestEnvelope, stamp: int, *, baseline: bool = False) ->
                 continue
             schema.indexes.add(
                 index_name=name,
+                index_oid=INDEX_OIDS[name],
                 columns=columns,
                 key_columns=columns,
                 method="btree",
@@ -461,6 +463,7 @@ def add_tables(
                 schema="public",
                 relation=table,
                 index_name=name,
+                index_oid=INDEX_OIDS[name],
                 size_bytes=size,
                 is_primary=name.endswith("_pkey"),
                 is_valid=True,

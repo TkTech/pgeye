@@ -134,8 +134,12 @@ def candidate_keys(sample: Sample, rel: pgwhatif.Relation) -> Iterator[Candidate
         ):
             dest = equal if event.operator == "=" else ranges
             for ref in event.columns:
-                if ref in qualified and qualified[ref] not in dest:
-                    dest.append(qualified[ref])
+                if (
+                    (ref.schema, ref.table) in members
+                    and ref.name in fields
+                    and ref.name not in dest
+                ):
+                    dest.append(ref.name)
     local = {**qualified, **{s: c for c in fields for s in (c, quote_ident(c))}}
     output: list[str] = []
     order = []

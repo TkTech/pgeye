@@ -240,14 +240,6 @@ async def test_planner_constraint_metadata(authed_client: AsyncClient, target: T
         database_collation="C",
     )
     wire.columns.add(name="during", data_type="daterange", not_null_unvalidated=True)
-    wire.indexes.add(
-        index_name="history_pkey",
-        definition="CREATE UNIQUE INDEX history_pkey ON public.history USING gist (tenant, during)",
-        is_valid=True,
-        is_primary=True,
-        is_unique=True,
-        is_exclusion=True,
-    )
     wire.foreign_keys.add(
         name="prior",
         columns=["tenant"],
@@ -281,6 +273,4 @@ async def test_planner_constraint_metadata(authed_client: AsyncClient, target: T
     result = response.json()
     table = result["snapshot"]["relations"][0]
     assert table["columns"][0]["nullable"] is True
-    assert table["indexes"] == []
     assert [fk["name"] for fk in table["foreign_keys"]] == ["parent_fk"]
-    assert any("history_pkey" in message for message in result["warnings"])

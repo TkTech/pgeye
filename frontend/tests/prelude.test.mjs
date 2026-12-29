@@ -7,7 +7,10 @@ import en from '../src/locales/en/common.json' with { type: 'json' };
 import { loadPlanner } from 'pgwhatif';
 import { applyPrelude, labCatalog, materializedRelations, resizeRows, sameCatalogValue, scenarioSnapshot, snapshot } from '../src/pages/t/planner/engine.ts';
 
-import { plannerSettings, plannerVersions } from '../src/pages/t/planner/settings.ts';
+import { indexCandidates } from '../src/pages/t/planner/indexCandidates.ts';
+import { groupEvents } from '../src/pages/t/planner/traceGroups.ts';
+import { planChanges } from '../src/pages/t/planner/planChanges.ts';
+import { plannerSettings, plannerVersions, settingValue } from '../src/pages/t/planner/settings.ts';
 
 await i18n.init({ lng: 'en', resources: { en: { translation: en } } });
 
@@ -15,6 +18,15 @@ const load = version => loadPlanner(version, new URL('.', import.meta.resolve('p
 const engine = await load(18);
 const worker = { request: async (_version, request) => engine.request(request) };
 const catalog = { relations: [], settings: {}, warnings: [], context: { version: 18 } };
+
+test('comparing a text plan reports added and removed filters', () => {
+  const observed = engine.request({ explain: 'Seq Scan on orders  (cost=0.00..20.00 rows=1000 width=4)' }).explain[0].Plan;
+  const sql = { 'Node Type': 'Seq Scan', 'Relation Name': 'orders', Schema: 'public', 'Parallel Aware': false, Filter: '(id > 0)' };
+  for (const [before, after] of [[observed, sql], [sql, observed]]) {
+    assert.deepEqual(planChanges(before, after).map(change => [change.property, change.before, change.after]),
+      [['Filter', before.Filter, after.Filter]]);
+  }
+});
 
 test('a composite primary key supports functional grouping after a prelude', async () => {
   const [table] = await applyPrelude(worker, 18, `
@@ -76,10 +88,68 @@ test('resizing a captured heap overrides its density and preserves index estimat
 });
 
 test('each version accepts the settings shown in Query Lab', async () => {
+  assert.equal(settingValue(18, 'TimeZone', {}, 'GMT', { require_session_timezone: true }), undefined);
+  assert.equal(settingValue(18, 'TimeZone', { TimeZone: 'GMT' }, 'GMT', { require_session_timezone: true }), 'GMT');
   for (const version of plannerVersions) {
     const planner = version === 18 ? engine : await load(version);
     const settings = Object.fromEntries(Object.entries(plannerSettings(version)).map(([key, value]) => [key, value.initial]));
     const result = planner.request({ sql: 'SELECT 1', snapshot: { settings } });
     assert.deepEqual(result.warnings, [], String(version));
   }
+});
+
+test('trace labels distinguish the same relation number in separate subqueries', async () => {
+  const tables = await applyPrelude(worker, 18, 'CREATE TABLE public.orders(id int)', catalog);
+  const sql = 'SELECT (SELECT max(id) FROM orders), (SELECT min(id) FROM orders)';
+  const result = engine.request({ sql, trace: true, snapshot: snapshot(tables, {}) });
+  const { groups, relationName } = groupEvents(result.trace);
+  const labels = new Set();
+  for (const { block, relations } of groups.values()) {
+    for (const id of relations) {
+      const label = relationName(block, id);
+      if (label.includes('orders')) labels.add(label);
+    }
+  }
+  assert.equal(labels.size, 2);
+});
+
+test('index suggestions distinguish same-named tables across schemas', async () => {
+  const tables = await applyPrelude(worker, 18, 'CREATE TABLE sales.orders(id int); CREATE TABLE archive.orders(id int)', catalog);
+  for (const table of tables) {
+    table.rows = 100000;
+    table.columns[0].n_distinct = -1;
+  }
+  const sql = 'SELECT * FROM sales.orders a CROSS JOIN archive.orders b WHERE a.id=$1 AND b.id=$2';
+  const result = engine.request({ sql, mode: 'generic', trace: true, snapshot: snapshot(tables, {}) });
+  assert.deepEqual(indexCandidates(result, tables).map(c => [c.relation.schema, c.column]).sort(),
+    [['archive', 'id'], ['sales', 'id']]);
+});
+
+test('a partial index on the filter column still allows a useful full-index suggestion', async () => {
+  const [orders] = await applyPrelude(worker, 18, `
+    CREATE TABLE public.orders (customer_id int, status int);
+    CREATE INDEX active_customer ON public.orders (customer_id) WHERE status = 1
+  `, catalog);
+  orders.rows = 100000;
+  orders.columns[0].n_distinct = -1;
+  orders.indexes[0].columns = ['customer_id'];
+  const request = { sql: 'SELECT * FROM orders WHERE customer_id = $1', mode: 'generic', trace: true };
+  const baseline = engine.request({ ...request, snapshot: snapshot([orders], {}) });
+  assert.equal(baseline.explain[0].Plan['Node Type'], 'Seq Scan');
+  const [candidate] = indexCandidates(baseline, [orders]);
+  assert.equal(candidate.column, 'customer_id');
+  const edited = [{ ...orders, indexes: [...orders.indexes, candidate.index] }];
+  const proposed = await scenarioSnapshot(worker, 18, [orders], edited, {});
+  const { explain } = engine.request({ ...request, snapshot: proposed });
+  assert.ok(explain[0].Plan['Total Cost'] < baseline.explain[0].Plan['Total Cost']);
+  const scan = explain[0].Plan;
+  assert.equal((scan.Plans?.[0] ?? scan)['Index Name'], candidate.index.name);
+
+  // A smaller hypothetical copy of the same full B-tree can appear cheaper.
+  const [indexed] = materializedRelations(proposed.relations);
+  indexed.indexes.find(i => i.name === candidate.index.name).pages = 400000;
+  indexed.columns[0].n_distinct = 100;
+  const existing = engine.request({ ...request, snapshot: snapshot([indexed], {}) });
+  assert.equal(existing.explain[0].Plan['Node Type'], 'Seq Scan');
+  assert.deepEqual(indexCandidates(existing, [indexed]), []);
 });

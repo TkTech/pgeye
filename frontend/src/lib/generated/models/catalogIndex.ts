@@ -4,6 +4,7 @@
  * pgeye API
  * OpenAPI spec version: 1.0.0
  */
+import type { IndexColumnStats } from './indexColumnStats';
 
 /**
  * An existing index on named columns. Use IndexDefinition for expression or partial indexes.
@@ -11,6 +12,9 @@
 export interface CatalogIndex {
   name: string;
   columns: string[];
+  tablespace_options?: string[] | null;
+  expression_stats?: IndexColumnStats[] | null;
+  valid?: boolean | null;
   rows?: number | null;
   pages?: number | null;
   tree_height?: number | null;

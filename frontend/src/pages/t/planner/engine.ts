@@ -14,6 +14,7 @@ export interface PlanNode {
   [key: string]: unknown;
 }
 export interface TraceEvent {
+  query_block?: number;
   kind: 'relation' | 'path' | 'selectivity' | 'estimator' | 'comparison';
   group?: number;
   alternative_index?: string;
@@ -26,7 +27,7 @@ export interface TraceEvent {
   alternative_startup_cost?: number;
   partial?: boolean;
   function?: string;
-  columns?: string[];
+  columns?: { relation_number: number; schema: string; table: string; name: string; equality_indexed?: boolean }[];
   number?: number;
   name?: string;
   path?: string;
@@ -66,7 +67,7 @@ export interface PlanResult {
 }
 export type { PlannerReference as Reference } from '@/lib/generated/models';
 export const indexSizeKeys = ['rows', 'pages', 'tree_height'] as const;
-export type ExperimentIndex = CatalogIndex & Partial<IndexDefinition> & { candidate?: boolean };
+export type ExperimentIndex = CatalogIndex & Partial<IndexDefinition>;
 export type ExperimentRelation = Omit<Relation, 'indexes'> & {
   schema: string;
   rows: number | null;
@@ -112,14 +113,7 @@ export function sameCatalogValue(left: unknown, right: unknown): boolean {
 export type SnapshotContext = Omit<Snapshot, 'relations' | 'settings'>;
 
 export function snapshot(relations: ExperimentRelation[], settings: Record<string, string>, context: SnapshotContext = {}): Snapshot {
-  return {
-    format: 1, ...context, settings,
-    relations: relations.map(r => ({ ...r, indexes: r.indexes.map(index => {
-      const copy = { ...index };
-      delete copy.candidate;
-      return copy;
-    }) })),
-  };
+  return { format: 1, ...context, settings, relations };
 }
 
 export interface LabCatalog {
@@ -151,7 +145,7 @@ export function materializedRelations(relations: Relation[], previous: Experimen
       indexes: (r.indexes ?? []).map(i => {
         if (i.name == null) throw new Error(t('lab.unnamedIndex'));
         const prior = original?.indexes.find(idx => idx.name === i.name);
-        return { ...i, name: i.name, columns: i.columns ?? prior?.columns ?? [], ...(prior?.candidate && { candidate: true }) };
+        return { ...i, name: i.name, columns: i.columns ?? prior?.columns ?? [] };
       }) };
   });
 }
@@ -162,6 +156,7 @@ export async function scenarioSnapshot(worker: PlannerWorker, version: number, o
   edited: ExperimentRelation[], settings: Record<string, string>, context: SnapshotContext = {}) {
   const statements: string[] = [];
   const additions: string[] = [];
+  const constraintEdits = new Set<string>();
   const tables = edited.map(r => {
     if (new Set(r.indexes.map(i => i.name)).size !== r.indexes.length)
       throw new Error(t('lab.duplicateIndex', { table: r.schema + '.' + r.name }));
@@ -170,9 +165,10 @@ export async function scenarioSnapshot(worker: PlannerWorker, version: number, o
     const indexes = (baseline?.indexes ?? []).map(idx => {
       const next = r.indexes.find(i => i.name === idx.name);
       if (next && next.definition === idx.definition) return next;
-      // Editing the physical definition of an existing constraint preserves its
-      // logical keys. pgwhatif validates these keys along with the replacement.
+      // pgwhatif checks the replacement against the original constraint keys.
       if (next && (idx.primary || idx.constraint) && !r.partition_by && !r.partition_parent) {
+        if (idx.definition) constraintEdits.add(idx.definition);
+        if (next.definition) constraintEdits.add(next.definition);
         preserved.add(idx.name);
         return { ...idx, ...next, constraint: true, constraint_keys: idx.constraint_keys ?? idx.columns };
       }
@@ -191,6 +187,11 @@ export async function scenarioSnapshot(worker: PlannerWorker, version: number, o
     }
     return { ...r, indexes };
   });
+  // Replacing an exclusion index could change its operators.
+  for (const definition of constraintEdits) {
+    const parsed = await worker.request<{ unique: boolean }>(version, { describe_index: definition });
+    if (!parsed.unique) throw new Error(t('lab.constraintEdit'));
+  }
   const initial = snapshot(tables, settings, context);
   const ddl = [...statements, ...additions];
   if (!ddl.length) return initial;

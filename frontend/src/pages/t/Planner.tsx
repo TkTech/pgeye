@@ -41,7 +41,7 @@ export default function PlannerPage() {
         const relations: ExperimentRelation[] = catalog.relations.map(r => {
           if (r.name !== capture.table.name || r.schema !== capture.table.schema) return r;
           const indexes: ExperimentIndex[] = r.indexes.filter(i => !change.omit?.includes(i.name));
-          if (change.create_sql) indexes.push({ name: change.index_name, columns: change.keys, definition: change.create_sql, candidate: true });
+          if (change.create_sql) indexes.push({ name: change.index_name, columns: change.keys, definition: change.create_sql });
           return { ...r, indexes };
         });
         const proposed = await scenarioSnapshot(worker, version, catalog.relations, relations, catalog.settings, catalog.context);
@@ -78,7 +78,8 @@ function TargetExperiment({ targetId, fingerprint, database, initial }: { target
       onRetry={() => void statement.refetch()} />;
   }
   return <Experiment autoPlan={!!fingerprint && !!statement.data?.query_text?.trim()} major={major}
-    target={{ targetId, db, databases: dbs.data ?? [], onDatabase: setDb, loadCatalog: async (refs, signal) => labCatalog(await plannerCatalog(targetId, { database: db, references:
-      [...new Map(refs.map(r => [JSON.stringify(r), r])).values()],
+    target={{ targetId, db, databases: dbs.data ?? [], onDatabase: setDb, loadCatalog: async (refs, searchPath, signal) => labCatalog(await plannerCatalog(targetId, {
+      database: db, search_path: searchPath || null,
+      references: [...new Map(refs.map(r => [JSON.stringify(r), r])).values()],
     }, { signal })) }} statementSql={statement.data?.query_text ?? undefined} initial={initial} />;
 }

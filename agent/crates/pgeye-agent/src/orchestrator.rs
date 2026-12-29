@@ -799,7 +799,19 @@ mod tests {
         };
         let (owner, connection) = tokio_postgres::connect(&dsn, NoTls).await.unwrap();
         tokio::spawn(connection);
-        let schema = format!("fidelity_{}", uuid::Uuid::new_v4().simple());
+        // Isolate the scan from concurrent DDL in other collector tests.
+        let db = format!("fidelity_{}", uuid::Uuid::new_v4().simple());
+        owner
+            .batch_execute(&format!("CREATE DATABASE {db} TEMPLATE template0"))
+            .await
+            .unwrap();
+        owner
+            .batch_execute(&format!("ALTER DATABASE {db} SET DateStyle = 'SQL, DMY'"))
+            .await
+            .unwrap();
+        let mut config: tokio_postgres::Config = dsn.parse().unwrap();
+        let (fixture, connection) = config.dbname(&db).connect(NoTls).await.unwrap();
+        tokio::spawn(connection);
         let version: i32 = owner
             .query_one("SELECT current_setting('server_version_num')::integer", &[])
             .await
@@ -810,35 +822,38 @@ mod tests {
         } else {
             ""
         };
-        owner
+        fixture
             .batch_execute(&format!(
                 r#"
-            CREATE SCHEMA {schema};
-            CREATE TABLE {schema}.items (
+            CREATE TABLE public.items (
                 id int GENERATED ALWAYS AS IDENTITY, n int DEFAULT 41 CHECK (n >= 0),
                 total int GENERATED ALWAYS AS (n+1) STORED, label text COLLATE "C"
-                CHECK (label <> 'private-fixture') {virtual_col}
+                CHECK (label <> 'private-fixture') {virtual_col}, starts_on date DEFAULT DATE '2026-04-03'
             );
-            ALTER TABLE {schema}.items ENABLE ROW LEVEL SECURITY;
-            CREATE TABLE {schema}.events (k int, v int) PARTITION BY HASH(k, abs(v));
-            CREATE TABLE {schema}.words (k text) PARTITION BY RANGE(k text_pattern_ops);
-            CREATE TABLE {schema}.words_parent(k int);
-            CREATE TABLE {schema}.child () INHERITS ({schema}.words_parent);
+            ALTER TABLE public.items ENABLE ROW LEVEL SECURITY;
+            CREATE TABLE public.events (k int, v int) PARTITION BY HASH(k, abs(v));
+            CREATE TABLE public.tenants (k int, tenant text)
+                PARTITION BY HASH(k, (tenant = 'private-fixture'));
+            CREATE TABLE public.words (k text) PARTITION BY RANGE(k COLLATE "C" text_pattern_ops);
+            CREATE TABLE public.words_parent(k int);
+            CREATE TABLE public.child () INHERITS (public.words_parent);
         "#
             ))
             .await
             .unwrap();
-        let mut agent = test_agent(&dsn, vec![database_name(&dsn).await]).await;
+        let mut agent = test_agent(&dsn, vec![db.clone()]).await;
         let (batch, _) = agent.run_cycle(&[Cadence::Full]).await;
+        drop(fixture);
+        drop(agent);
         owner
-            .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+            .batch_execute(&format!("DROP DATABASE {db} WITH (FORCE)"))
             .await
             .unwrap();
         let table = |name: &str| {
             batch
                 .relation_schemas
                 .iter()
-                .find(|r| r.schema == schema && r.relation == name)
+                .find(|r| r.database == db && r.relation == name)
                 .unwrap()
         };
         let items = table("items");
@@ -849,14 +864,25 @@ mod tests {
         if version >= 180000 {
             assert_eq!(items.columns[4].generated, "v");
         }
+        assert_eq!(
+            items.columns.last().unwrap().default_expr,
+            "'2026-04-03'::date"
+        );
         assert_eq!(items.checks.len(), 1);
         assert!(items.checks[0].expression.contains("n >= 0"));
         assert!(items.checks_incomplete);
         assert!(!format!("{items:?}").contains("private-fixture"));
+        let tenants = table("tenants");
+        assert!(tenants.partition_definition.is_empty());
+        assert!(!tenants.planner_limitations.is_empty());
+        assert!(!format!("{tenants:?}").contains("private-fixture"));
+        for (name, definition) in [("events", "abs(v)"), ("words", "text_pattern_ops")] {
+            let rel = table(name);
+            assert!(rel.planner_limitations.is_empty(), "{name}");
+            assert!(rel.partition_definition.contains(definition), "{name}");
+        }
         for (name, limitation) in [
             ("items", "row-level security"),
-            ("events", "partition key expression"),
-            ("words", "partition key operator class"),
             ("words_parent", "ordinary inheritance"),
             ("child", "ordinary inheritance"),
         ] {

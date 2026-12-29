@@ -56,7 +56,7 @@ export function costComparison(variation: Variation, baseline: PlanResult, setti
   if (variation.id <= BASELINE) return;
   const defaults = plannerSettings(version);
   const changed = Object.keys(variation.overrides).filter(key =>
-    displaySetting(key, variation.overrides[key]!) !== displaySetting(key, settings[key] ?? defaults[key]?.initial ?? ''));
+    displaySetting(version, key, variation.overrides[key]!) !== displaySetting(version, key, settings[key] ?? defaults[key]?.initial ?? ''));
   if (changed.some(key => key.endsWith('_cost'))) return { text: t('lab.costScale'), tone: 'secondary' } as const;
   if (changed.some(key => pathPenaltySetting(key, version))) return { text: t('lab.penaltyLabel'), tone: 'secondary' } as const;
   const cost = variation.document.Plan['Total Cost'], original = baseline.explain[0]?.Plan['Total Cost'];

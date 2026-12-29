@@ -51,7 +51,7 @@ export function VariationDialog({ modal, target, database, baselineSettings, ove
           onChange={next => onRelations(relations.map((r, j) => i === j ? next : r))} /> };
     }),
     { id: 'settings', label: t('lab.settings'), content: tabs.visited.has('settings') &&
-      <SettingsEditor version={version} baseline={baselineSettings} overrides={overrides} onChange={onSettings} onExplore={(key, setting) => explore({ kind: 'setting', key, setting })} /> },
+      <SettingsEditor version={version} context={sensitivity.context} baseline={baselineSettings} overrides={overrides} onChange={onSettings} onExplore={(key, setting) => explore({ kind: 'setting', key, setting })} /> },
   ];
   return <>
     <Modal modal={modal} wide title={t('lab.addVariation')} onDismiss={onCancel} bodyRef={body}

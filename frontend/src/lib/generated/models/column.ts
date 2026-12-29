@@ -14,9 +14,12 @@ export interface Column {
   n_distinct?: number | null;
   correlation?: number | null;
   nullable?: boolean | null;
+  not_null_name?: string | null;
+  not_null_no_inherit?: boolean | null;
   inherited_stats?: ColumnStats | null;
   default_expr?: string | null;
   identity?: string | null;
+  owned_sequence?: string | null;
   generated?: string | null;
   generation_expr?: string | null;
   collation?: string | null;

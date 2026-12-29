@@ -43,7 +43,7 @@ interface TargetCatalog {
   db: string;
   databases: PlannerDatabase[];
   onDatabase: (db: string) => void;
-  loadCatalog: (refs: Reference[], signal: AbortSignal) => Promise<LabCatalog>;
+  loadCatalog: (refs: Reference[], searchPath: string, signal: AbortSignal) => Promise<LabCatalog>;
 }
 
 export function Experiment({ target, major, initial, statementSql, initialPrelude = '', autoPlan = false }: {
@@ -55,6 +55,7 @@ export function Experiment({ target, major, initial, statementSql, initialPrelud
   const { t } = useTranslation();
   const [versionEdit, setVersion] = useState<number | undefined>(initial?.version);
   const version = versionEdit ?? (major || versions[0]!);
+  const supportedSettings = plannerSettings(version);
   const [planOnMount] = useState(() => autoPlan && versions.includes(version) && !initial);
   const [tab, setTab] = useState<LabTab>(initial || planOnMount ? 'plan' : 'input');
   const historyPanel = useRef<HTMLDetailsElement>(null);
@@ -78,6 +79,12 @@ export function Experiment({ target, major, initial, statementSql, initialPrelud
   const [mode, setMode] = useState<'generic' | 'custom'>('generic');
   const [types, setTypes] = useState('');
   const [bindings, setBindings] = useState('');
+  const [intervalStyle, setIntervalStyle] = useState('');
+  const [dateStyle, setDateStyle] = useState('');
+  const sessionPanel = useRef<HTMLDetailsElement>(null);
+  const [sessionZone, setSessionZone] = useState('');
+  const [abbreviations, setAbbreviations] = useState('');
+  const [sessionPath, setSessionPath] = useState('');
   const [prelude, setPrelude] = useState(initialPrelude);
   const [overrides, setOverrides] = useState<Settings>({});
   const [edits] = useState(() => new RelationEdits());
@@ -135,7 +142,7 @@ export function Experiment({ target, major, initial, statementSql, initialPrelud
         const def = await worker.request<{ name: string; schema: string; table: string }>(version, { describe_index: definition });
         if (def.schema !== relation.schema || def.table !== relation.name) throw new Error(t('planner.wrongTable'));
         index = {
-          ...original, ...size, name: def.name, definition, candidate: !original || original.candidate === true,
+          ...original, ...size, name: def.name, definition,
           columns: original?.definition === definition ? original.columns : [],
         };
         for (const key of indexSizeKeys)
@@ -197,24 +204,30 @@ export function Experiment({ target, major, initial, statementSql, initialPrelud
       let replayError: string | undefined;
       try {
         if (query) {
+          const importedPath = importedPlan?.explain[0]?.Settings?.search_path;
+          const searchPath = sessionPath.trim() || (typeof importedPath === 'string' ? importedPath : '');
           if (target) {
             const refs = await worker.request<Reference[]>(version, { sql: query, references_only: true });
             if (token.current !== id) return;
             setBusy(t('planner.loadingCatalog'));
-            catalog = await target.loadCatalog(refs, controller.current.signal);
+            catalog = await target.loadCatalog(refs, searchPath, controller.current.signal);
             catalog.context = { ...catalog.context, version, as_of_unix_ms: asOf };
           }
-          const supported = plannerSettings(version);
           const effective = { ...catalog.settings };
           const omitted: string[] = [];
           for (const [key, value] of Object.entries(importedPlan?.explain[0]?.Settings ?? {})) {
-            if (Object.hasOwn(supported, key) && ['number', 'boolean', 'string'].includes(typeof value))
+            if (Object.hasOwn(supportedSettings, key) && ['number', 'boolean', 'string'].includes(typeof value))
               effective[key] = String(value);
             else omitted.push(key);
           }
           for (const key of Object.keys(effective)) {
-            if (!Object.hasOwn(supported, key)) { omitted.push(key); delete effective[key]; }
+            if (!Object.hasOwn(supportedSettings, key)) { omitted.push(key); delete effective[key]; }
           }
+          if (intervalStyle) effective.IntervalStyle = intervalStyle;
+          if (dateStyle) effective.DateStyle = dateStyle;
+          if (sessionZone.trim()) effective.TimeZone = sessionZone.trim();
+          if (abbreviations) effective.timezone_abbreviations = abbreviations;
+          if (searchPath) effective.search_path = searchPath;
           catalog = { ...catalog, settings: effective, warnings: [...catalog.warnings] };
           if (omitted.length) catalog.warnings.push(t('lab.unavailableSettings', { version, keys: [...new Set(omitted)].join(', ') }));
           if (prelude.trim()) {
@@ -226,6 +239,7 @@ export function Experiment({ target, major, initial, statementSql, initialPrelud
         }
       } catch (err) {
         let reason = err instanceof Error ? err.message : String(err);
+        if (reason.includes("executing session's") && sessionPanel.current) sessionPanel.current.open = true;
         if (/^relation .* does not exist/.test(reason)) {
           if (!target && preludePanel.current) preludePanel.current.open = true;
           reason = target ? t('lab.missingCatalog', { reason, db }) : t('lab.missingPrelude', { reason });
@@ -240,6 +254,11 @@ export function Experiment({ target, major, initial, statementSql, initialPrelud
       }
       if (token.current !== id) return;
       setBase({ plan, catalog, request, sourceSql, ...(replayError && { replayError }) });
+      if (catalog.context.search_path && overrides.search_path !== undefined) {
+        const next = { ...overrides };
+        delete next.search_path;
+        setOverrides(next);
+      }
       resetHistory();
       setRelations(edits.restore(catalog.relations));
       if (!onMount) showExplorer();
@@ -372,6 +391,40 @@ export function Experiment({ target, major, initial, statementSql, initialPrelud
               value={bindings} onChange={e => { invalidate(); setBindings(e.target.value); }} />
             <small id="planner-values-help" className={bindingError ? 'invalid-feedback' : 'form-text'}>{bindingError || t('planner.valuesHint')}</small>
           </label>}
+        </div>
+      </details>}
+      {sql.trim() && <details ref={sessionPanel} className="mt-2">
+        <summary className="small fw-semibold">{t('lab.sessionSettings')}</summary>
+        <div className="row g-2 mt-1">
+          <label className="col-sm small fw-semibold">{t('lab.sessionTimeZone')}
+            <input aria-label={t('lab.sessionTimeZone')} className="form-control form-control-sm mt-1" value={sessionZone} placeholder="America/New_York"
+              onChange={e => { invalidate(); setSessionZone(e.target.value); }} />
+          </label>
+          <label className="col-sm small fw-semibold">{t('lab.sessionDateStyle')}
+            <input aria-label={t('lab.sessionDateStyle')} className="form-control form-control-sm mt-1" list="planner-date-styles" value={dateStyle} placeholder={t('lab.noOverride')}
+              onChange={e => { invalidate(); setDateStyle(e.target.value); }} />
+            <datalist id="planner-date-styles">
+              {supportedSettings.DateStyle?.trials.map(style => <option key={style} value={style} />)}
+            </datalist>
+          </label>
+          {supportedSettings.IntervalStyle && <label className="col-sm small fw-semibold">{t('lab.sessionIntervalStyle')}
+            <select aria-label={t('lab.sessionIntervalStyle')} className="form-select form-select-sm mt-1" value={intervalStyle}
+              onChange={e => { invalidate(); setIntervalStyle(e.target.value); }}>
+              <option value="">{t('lab.noOverride')}</option>
+              {supportedSettings.IntervalStyle.trials.map(style => <option key={style}>{style}</option>)}
+            </select>
+          </label>}
+          {supportedSettings.timezone_abbreviations && <label className="col-sm small fw-semibold">{t('lab.sessionAbbreviations')}
+            <select aria-label={t('lab.sessionAbbreviations')} className="form-select form-select-sm mt-1" value={abbreviations}
+              onChange={e => { invalidate(); setAbbreviations(e.target.value); }}>
+              <option value="">{t('lab.noOverride')}</option>
+              {supportedSettings.timezone_abbreviations.trials.map(name => <option key={name}>{name}</option>)}
+            </select>
+          </label>}
+          <label className="col-sm small fw-semibold">{t('lab.sessionSearchPath')}
+            <input aria-label={t('lab.sessionSearchPath')} className="form-control form-control-sm mt-1" value={sessionPath} placeholder="public"
+              onChange={e => { invalidate(); setSessionPath(e.target.value); }} />
+          </label>
         </div>
       </details>}
       <div className="d-flex flex-wrap align-items-center gap-3 mt-3">

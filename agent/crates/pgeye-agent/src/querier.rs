@@ -76,6 +76,24 @@ impl<'a> Querier<'a> {
         Ok(rows)
     }
 
+    /// Use transaction-local formats so other sessions can parse temporal literals.
+    pub async fn query_catalog(
+        &self,
+        sql: &str,
+        params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
+    ) -> Result<Vec<Row>, tokio_postgres::Error> {
+        let mut client = self.client.lock().await;
+        let tx = self.begin_read(&mut client, self.timeout_ms).await?;
+        tx.batch_execute(&self.mark(
+            "SELECT set_config('DateStyle', 'ISO, YMD', true), set_config('TimeZone', 'UTC', true), \
+             set_config('IntervalStyle', 'iso_8601', true)",
+        ))
+        .await?;
+        let rows = tx.query(&self.mark(sql), params).await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+
     /// Read exactly one row within the configured timeout.
     pub async fn query_one(
         &self,
@@ -656,6 +674,7 @@ mod tests {
             schema: "public".to_string(),
             relation: relation.to_string(),
             via_helper: true,
+            index_oid: 0,
             extended_statistics: Vec::new(),
             extended_stats_via_helper: Some(true),
             columns: vec![proto::ColumnStat {

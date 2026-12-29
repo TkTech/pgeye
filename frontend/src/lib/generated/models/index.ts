@@ -81,6 +81,7 @@ export * from './ignoreIn';
 export * from './ignoreOut';
 export * from './indexChange';
 export * from './indexChangeAction';
+export * from './indexColumnStats';
 export * from './indexDefinition';
 export * from './indexDetailOut';
 export * from './indexDetailParams';

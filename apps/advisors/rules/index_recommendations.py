@@ -72,15 +72,16 @@ class Recommendation(Observation):
     @override
     def save_evidence(self, finding: Finding) -> None:
         catalogs: list[dict[str, object]] = []
-        by_table: dict[tuple[tuple[str, str], ...], int] = {}
+        by_catalog: dict[int, int] = {}
         by_query = {}
         warnings = set()
         for q in self.samples:
-            key = tuple(relation_key(r) for r in q.catalog.snapshot.relations)
-            if key not in by_table:
-                by_table[key] = len(catalogs)
+            # The same tables can have different search paths.
+            key = id(q.catalog)
+            if key not in by_catalog:
+                by_catalog[key] = len(catalogs)
                 catalogs.append(q.catalog.model_dump(mode="json"))
-            by_query[str(q.fingerprint)] = by_table[key]
+            by_query[str(q.fingerprint)] = by_catalog[key]
             warnings.update([*q.catalog.warnings, *q.baseline.warnings])
         IndexRecommendationEvidence.objects.update_or_create(
             finding=finding,
@@ -432,12 +433,15 @@ def index_recommendations(ctx: RuleContext[RecommendationParams]) -> Iterable[Ob
         )
 
     @lru_cache(maxsize=64)
-    def catalog(db: str, tables: tuple[tuple[str, str], ...]) -> PlannerCatalogOut:
+    def catalog(db: str, references: tuple[tuple[str, str], ...]) -> PlannerCatalogOut:
         return _catalog(
             ctx.target,
             PlannerCatalogIn(
                 database=db,
-                references=[PlannerReference(name=name, schema=schema) for schema, name in tables],
+                references=[
+                    PlannerReference(name=name, schema=schema or None)
+                    for schema, name in references
+                ],
             ),
             as_of_ms=int(ctx.now.timestamp() * 1000),
             for_recommendation=True,
@@ -452,11 +456,12 @@ def index_recommendations(ctx: RuleContext[RecommendationParams]) -> Iterable[Ob
             not tables
             or not sql
             or sql.endswith(StatementText.TRUNCATION_MARKER)
-            or len(tables) > 256
+            or len(refs[fp]) > 256
         ):
             return None
         try:
-            capture = catalog(db, tables)
+            # Preserve SQL qualification because table counters miss shadowing views.
+            capture = catalog(db, tuple(sorted(refs[fp])))
             if not set(tables).issubset({relation_key(r) for r in capture.snapshot.relations}):
                 return None
             plan = pgwhatif.plan(sql, snapshot=capture.snapshot, mode="generic", trace=True)

@@ -11,6 +11,10 @@ export interface Snapshot {
   relations?: Relation[];
   version?: number | null;
   format?: 1;
+  tablespace_options?: string[] | null;
+  require_session_timezone?: boolean;
+  require_session_intervalstyle?: boolean;
+  require_session_datestyle?: boolean;
   search_path?: string[] | null;
   settings?: SnapshotSettings;
   as_of_unix_ms?: number | null;

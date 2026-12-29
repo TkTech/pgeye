@@ -38,14 +38,16 @@ fn build_sql(via_helper: bool) -> String {
     } else {
         "pg_catalog.pg_stats"
     };
-    // A live table with no visible rows still has an authoritative empty
-    // snapshot. This also clears the last extended object after an agent restart.
+    // Empty snapshots clear stale stats for tables and expression indexes.
     format!(
-        "SELECT {STATS_COLUMNS}
-         FROM (SELECT n.nspname AS schemaname, c.relname AS tablename
+        "SELECT {STATS_COLUMNS}, relations.index_oid
+         FROM (SELECT n.nspname AS schemaname, c.relname AS tablename,
+                      CASE WHEN c.relkind IN ('i', 'I') THEN c.oid END AS index_oid
                FROM pg_catalog.pg_class c
                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-               WHERE c.relkind IN ('r', 'p', 'm', 'f')) relations
+               WHERE c.relkind IN ('r', 'p', 'm', 'f')
+                  OR EXISTS (SELECT FROM pg_catalog.pg_index i
+                             WHERE i.indexrelid = c.oid AND i.indexprs IS NOT NULL)) relations
          FULL JOIN {source} stats USING (schemaname, tablename)
          WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
            AND schemaname NOT LIKE 'pg_toast%'
@@ -168,6 +170,7 @@ async fn scan_column_stats(ctx: &mut CollectCtx<'_>) -> Result<Vec<proto::Column
         let schema = row.try_get(0)?;
         let relation = row.try_get(1)?;
         let entry = relation_snapshot(&mut by_rel, ctx, schema, relation, via_helper);
+        entry.index_oid = row.try_get::<_, Option<u32>>(8)?.unwrap_or_default();
         let Some(name) = row.try_get(2)? else {
             continue;
         };

@@ -7,7 +7,7 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import { PlannerWorker, resizeRows, snapshot, type SnapshotContext, type ExperimentRelation, type PlanResult } from './engine';
 import { PlanChangeDetail } from './PlanProperty';
 import { planChanges, type PlanChange } from './planChanges';
-import { displaySetting, numericSetting, pathPenaltySetting, type PlannerSetting, type Settings } from './settings';
+import { displaySetting, settingValue, numericSetting, pathPenaltySetting, type PlannerSetting, type Settings } from './settings';
 
 interface Sample {
   value: string;
@@ -37,11 +37,11 @@ export function Sensitivity({ axis, ...props }: SensitivityProps & { axis: Sensi
   const [edited, setEdited] = useState<string>();
   const settled = useDebounced(edited);
   const key = axis.kind === 'setting' ? axis.key : 'rows';
-  const current = axis.kind === 'rows' ? String(axis.rows) : displaySetting(key, props.settings[key] ?? axis.setting.initial);
+  const current = axis.kind === 'rows' ? String(axis.rows) : settingValue(props.version, key, props.settings, axis.setting.initial, props.context);
   const defaults = axis.kind === 'rows' ? rowTrials(axis.rows) : axis.setting.trials;
   const suggested = current && !defaults.includes(current) ? [current, ...defaults] : defaults;
   const input = edited ?? [...new Set(suggested)].join('\n');
-  const values = useMemo(() => [...new Set(input.split('\n').map(value => displaySetting(key, value.trim())).filter(Boolean))], [key, input]);
+  const values = useMemo(() => [...new Set(input.split('\n').map(value => displaySetting(props.version, key, value.trim())).filter(Boolean))], [key, input, props.version]);
 
   return <div className="p-3">
     <details className="small mt-2">
@@ -58,7 +58,7 @@ export function Sensitivity({ axis, ...props }: SensitivityProps & { axis: Sensi
 }
 
 function ComparisonResults({ version, context, request, relations, settings, axis: input, current, values, knownReference, onTryPlan }:
-  SensitivityProps & { axis: SensitivityAxis; current: string; values: string[] }) {
+  SensitivityProps & { axis: SensitivityAxis; current: string | undefined; values: string[] }) {
   const { t } = useTranslation();
   const axis = input.kind === 'setting' ? input.key : 'rows';
   const table = input.kind === 'rows' ? input.table : undefined;
@@ -67,7 +67,7 @@ function ComparisonResults({ version, context, request, relations, settings, axi
   const worker = useRef<PlannerWorker | undefined>(undefined);
   const busy = !canceled && samples.length < values.length;
   const costScale = axis.endsWith('_cost');
-  const chartData = samples.filter(p => p.cost !== undefined).map(p => ({ ...p, x: numericSetting(axis, p.value) }));
+  const chartData = samples.filter(p => p.cost !== undefined).map(p => ({ ...p, x: numericSetting(version, axis, p.value) }));
   const numericAxis = chartData.every(p => p.x !== undefined);
   if (numericAxis) chartData.sort((a, b) => a.x! - b.x!);
   const ticks = chartData.flatMap(p => p.x === undefined ? [] : [p.x]);
@@ -157,7 +157,7 @@ function ComparisonResults({ version, context, request, relations, settings, axi
     {canceled && <p className="form-text">{t('lab.trialsCanceled', { done: samples.length, total: values.length })}</p>}
     {samples.length > 0 && <>
       {reference && <p className="small text-secondary mt-3 mb-1">{t('lab.currentEstimate', {
-        value: current, cost: reference.explain[0]!.Plan['Total Cost']?.toLocaleString() ?? '—' })}</p>}
+        value: current ?? t('lab.unknownSessionValue'), cost: reference.explain[0]!.Plan['Total Cost']?.toLocaleString() ?? '—' })}</p>}
       {penalty && <p className="small text-secondary">{t('lab.penaltyHint')}</p>}
       {costScale && <p className="small text-secondary mt-3">{t('lab.costScaleHint')}</p>}
       {!costScale && !penalty && chartData.length > 1 &&

@@ -11,4 +11,5 @@ export interface PlannerCatalogIn {
   database: string;
   /** @maxItems 256 */
   references: PlannerReference[];
+  search_path?: string | null;
 }

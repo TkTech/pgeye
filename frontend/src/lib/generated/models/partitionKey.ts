@@ -9,4 +9,5 @@ import type { PartitionKeyStrategy } from './partitionKeyStrategy';
 export interface PartitionKey {
   strategy: PartitionKeyStrategy;
   columns: string[];
+  definition?: string | null;
 }
