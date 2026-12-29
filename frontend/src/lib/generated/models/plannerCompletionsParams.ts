@@ -8,6 +8,6 @@
 export type PlannerCompletionsParams = {
 database: string;
 prefix?: string;
-schema_name?: string | null;
+schema?: string | null;
 table?: string | null;
 };

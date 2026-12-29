@@ -5,8 +5,7 @@
  * OpenAPI spec version: 1.0.0
  */
 
-export interface PlannerParent {
-  schema_name: string;
-  name: string;
-  bounds: string;
+export interface PlannerDatabase {
+  database: string;
+  schema_sampled_at: string;
 }

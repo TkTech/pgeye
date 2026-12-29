@@ -60,21 +60,6 @@ import { ApiError } from './lib/fetcher';
 
 import { scrubSentryEvent } from './lib/sentryPrivacy';
 
-if (import.meta.env.PROD) {
-  window.addEventListener('vite:preloadError', () => {
-    if (!navigator.onLine) return;
-    const key = 'pgeye.lastChunkReload';
-    const now = Date.now();
-    try {
-      if (now - Number(sessionStorage.getItem(key)) < 60_000) return;
-      sessionStorage.setItem(key, String(now));
-    } catch {
-      return;
-    }
-    window.location.reload();
-  });
-}
-
 const queryClient = new QueryClient({
   queryCache: new QueryCache({
     onError: (error) => {

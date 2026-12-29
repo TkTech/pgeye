@@ -5,7 +5,4 @@
  * OpenAPI spec version: 1.0.0
  */
 
-export interface PlannerPartition {
-  strategy: string;
-  columns: string[];
-}
+export type SnapshotSettings = {[key: string]: string} | null;

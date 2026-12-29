@@ -83,6 +83,7 @@ import type {
   PlannerCatalogOut,
   PlannerCompletionsOut,
   PlannerCompletionsParams,
+  PlannerDatabase,
   PublicationsOut,
   ReplicationOut,
   ReplicationParams,
@@ -6792,6 +6793,106 @@ export function useXminHorizonSeries<TData = Awaited<ReturnType<typeof xminHoriz
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getXminHorizonSeriesQueryOptions(targetId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+export const getPlannerDatabasesUrl = (targetId: string,) => {
+
+
+
+
+  return `/api/collection/${encodeURIComponent(String(targetId))}/planner/databases`
+}
+
+/**
+ * @summary Planner Databases
+ */
+export const plannerDatabases = async (targetId: string, options?: RequestInit): Promise<PlannerDatabase[]> => {
+
+  return pgeyeFetch<PlannerDatabase[]>(getPlannerDatabasesUrl(targetId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getPlannerDatabasesQueryKey = (targetId: string,) => {
+    return [
+    `/api/collection/${targetId}/planner/databases`
+    ] as const;
+    }
+
+
+export const getPlannerDatabasesQueryOptions = <TData = Awaited<ReturnType<typeof plannerDatabases>>, TError = unknown>(targetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof plannerDatabases>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPlannerDatabasesQueryKey(targetId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof plannerDatabases>>> = ({ signal }) => plannerDatabases(targetId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: targetId !== null && targetId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof plannerDatabases>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PlannerDatabasesQueryResult = NonNullable<Awaited<ReturnType<typeof plannerDatabases>>>
+export type PlannerDatabasesQueryError = unknown
+
+
+export function usePlannerDatabases<TData = Awaited<ReturnType<typeof plannerDatabases>>, TError = unknown>(
+ targetId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof plannerDatabases>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof plannerDatabases>>,
+          TError,
+          Awaited<ReturnType<typeof plannerDatabases>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePlannerDatabases<TData = Awaited<ReturnType<typeof plannerDatabases>>, TError = unknown>(
+ targetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof plannerDatabases>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof plannerDatabases>>,
+          TError,
+          Awaited<ReturnType<typeof plannerDatabases>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePlannerDatabases<TData = Awaited<ReturnType<typeof plannerDatabases>>, TError = unknown>(
+ targetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof plannerDatabases>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Planner Databases
+ */
+
+export function usePlannerDatabases<TData = Awaited<ReturnType<typeof plannerDatabases>>, TError = unknown>(
+ targetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof plannerDatabases>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPlannerDatabasesQueryOptions(targetId,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

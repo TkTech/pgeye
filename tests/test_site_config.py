@@ -52,6 +52,17 @@ async def test_browser_sentry_destination(
         assert "connect-src 'self'" in directives
 
 
+async def test_public_lab_omits_telemetry(client: AsyncClient, settings: SettingsWrapper) -> None:
+    settings.PGEYE_FRONTEND_SENTRY_DSN = "https://public@sentry.example/1"
+    settings.PGEYE_UMAMI_SITE_ID = "enabled"
+    response = await client.get("/app/query-lab")
+    assert response.status_code == 200
+    html = response.content.decode()
+    assert "sentry-dsn" not in html and "umami" not in html
+    assert "connect-src 'self'" in response["Content-Security-Policy"].split("; ")
+    assert response["Referrer-Policy"] == "no-referrer"
+
+
 async def test_planner_worker_retains_policy_on_revalidation(
     client: AsyncClient, settings: SettingsWrapper, tmp_path: Path
 ) -> None:

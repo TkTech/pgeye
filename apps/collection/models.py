@@ -479,6 +479,7 @@ class RelationSchemaSnapshot(models.Model):
     schema = models.CharField(max_length=200)
     relation = models.CharField(max_length=200)
 
+    planner_metadata = models.JSONField(default=dict, db_default={}, blank=True)
     table_comment = models.TextField(blank=True)
     is_partitioned = models.BooleanField(default=False)
     partition_strategy = models.CharField(max_length=16, blank=True)
@@ -543,6 +544,7 @@ class RelationColumnStats(models.Model):
     columns = models.JSONField(default=list, blank=True)
     extended_statistics = models.JSONField(default=list, db_default=[], blank=True)
     extended_sampled_at = models.DateTimeField(null=True)
+    index_oid = models.PositiveBigIntegerField(null=True)
     columns_truncated = models.IntegerField(default=0)
 
     via_helper = models.BooleanField(default=False)
@@ -973,6 +975,7 @@ class IndexSizeCursor(models.Model):
     last_sampled_at = models.DateTimeField()
     last_state_at = models.DateTimeField(null=True, blank=True)
 
+    index_oid = models.PositiveBigIntegerField(null=True)
     size_bytes = models.BigIntegerField(default=0)
     is_unique = models.BooleanField(default=False)
     is_primary = models.BooleanField(default=False)

@@ -57,8 +57,8 @@ importers:
         specifier: ^1.16.0
         version: 1.16.0(react@19.2.6)
       pgwhatif:
-        specifier: 0.1.2
-        version: 0.1.2
+        specifier: 0.1.5
+        version: 0.1.5
       qrcode.react:
         specifier: ^4.2.0
         version: 4.2.0(react@19.2.6)
@@ -1630,8 +1630,8 @@ packages:
     resolution: {integrity: sha512-V0hjH4dGPh9Ao5p0MoRY6BVqtwCjhz6vI5LT8AJ55H+4g9/4vbHx1I54fS0XuclLhDHArPQCiMjDxjaL8fPxhw==}
     engines: {node: '>=0.12'}
 
-  es-toolkit@1.46.1:
-    resolution: {integrity: sha512-5eNtXOs3tbfxXOj04tjjseeWkRWaoCjdEI+96DgwzZoe6c9juL49pXlzAFTI72aWC9Y8p7168g6XIKjh7k6pyQ==}
+  es-toolkit@1.54.0:
+    resolution: {integrity: sha512-FJGi3boRWj37yPXkjLxSJnz0NZoDrBZbmWFz1EBu4bi57oeiOubUrucPwm4TEF4z5G4RIfD28utqMrXa/evTNQ==}
 
   esbuild@0.25.12:
     resolution: {integrity: sha512-bbPBYYrtZbkt6Os6FiTLCTFxvq4tt3JKall1vRwshA3fdVztsLAatFaZobhkBC8/BrPetoa0oksYoKXoG4ryJg==}
@@ -2094,8 +2094,8 @@ packages:
   pathe@2.0.3:
     resolution: {integrity: sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==}
 
-  pgwhatif@0.1.2:
-    resolution: {integrity: sha512-EvUjmn15tEckd6jpQ0xLdONwJpwfs3FBo7OHVSyY3Up8eZiL1BZZohW5Yb0+Ids0oXSsKaEhOETJaiquAP4Paw==}
+  pgwhatif@0.1.5:
+    resolution: {integrity: sha512-s3WG4S1MZSrlQmNlw3yON2uUwiZPUH/2zXlXkwuk8l+RqejtIUs+z3Ah1jV4Ni6A2wfg0qHTIRZL2O3jOavJHw==}
 
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
@@ -3811,7 +3811,7 @@ snapshots:
 
   entities@4.5.0: {}
 
-  es-toolkit@1.46.1: {}
+  es-toolkit@1.54.0: {}
 
   esbuild@0.25.12:
     optionalDependencies:
@@ -4358,7 +4358,7 @@ snapshots:
 
   pathe@2.0.3: {}
 
-  pgwhatif@0.1.2: {}
+  pgwhatif@0.1.5: {}
 
   picocolors@1.1.1: {}
 
@@ -4449,7 +4449,7 @@ snapshots:
       '@reduxjs/toolkit': 2.12.0(patch_hash=b6703b77918f2c63469aec8296dcf431a3ddcadb9490aafa35439da2cab2d75b)(react-redux@9.3.0(@types/react@19.2.15)(react@19.2.6)(redux@5.0.1))(react@19.2.6)
       clsx: 2.1.1
       decimal.js-light: 2.5.1
-      es-toolkit: 1.46.1
+      es-toolkit: 1.54.0
       eventemitter3: 5.0.4
       immer: 10.2.0
       react: 19.2.6

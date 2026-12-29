@@ -5,9 +5,13 @@
  * OpenAPI spec version: 1.0.0
  */
 
-export interface PlannerScalars {
+/**
+ * Statistics for an expression key at its one-based index position.
+ */
+export interface IndexColumnStats {
   null_frac?: number | null;
-  n_distinct?: number | null;
   avg_width?: number | null;
+  n_distinct?: number | null;
   correlation?: number | null;
+  position: number;
 }

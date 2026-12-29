@@ -12,13 +12,13 @@ from django.http import HttpRequest
 from ninja import Schema
 from ninja.errors import HttpError
 
-from apps.advisors.index_replay import IndexChange, QueryEvidence, addition
+from apps.advisors.index_replay import IndexChange, QueryEvidence, addition, relation_key
 from apps.advisors.models import Finding, IndexRecommendationEvidence, RuleRunState
 from apps.advisors.remediation import quote_ident
 from apps.targets.models import Target
 
 from ._common import resolve_target, router
-from .planner import PlannerCatalogOut
+from .planner import PlannerCatalogOut, PlannerReference
 
 
 class IndexRecommendationRow(Schema):
@@ -58,13 +58,13 @@ def partition_commands(
     change: IndexChange, schema: str, table: str, catalog: PlannerCatalogOut
 ) -> list[str]:
     """Build leaves concurrently and attach each complete subtree to its parent."""
-    relations = {(r.schema_name, r.name): r for r in catalog.relations}
+    relations = {relation_key(r): r for r in catalog.snapshot.relations}
     root = (schema, table)
     if root not in relations or not relations[root].partition_by:
         return []
     occupied = (
-        {r.name for r in catalog.relations}
-        | {ix.name for r in catalog.relations for ix in r.indexes}
+        {r.name for r in catalog.snapshot.relations}
+        | {ix.name for r in catalog.snapshot.relations for ix in r.indexes or [] if ix.name}
         | {change.index_name}
     )
     # Reuse the saved key and INCLUDE clauses, including captures from older releases.
@@ -75,7 +75,7 @@ def partition_commands(
     children: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
     for child_key, child in relations.items():
         if parent := child.partition_parent:
-            children[parent.schema_name, parent.name].append(child_key)
+            children[relation_key(parent)].append(child_key)
     nodes = deque([(root, change.index_name)])
     seen = {root}
     commands: list[str] = []
@@ -210,8 +210,7 @@ class IndexReplayOut(Schema):
     change: IndexChange
     sql: str
     as_of: datetime
-    schema_name: str
-    relation: str
+    table: PlannerReference
     database: str
 
 
@@ -246,7 +245,6 @@ async def get_index_replay(
         change=facts["change"],
         sql=query["sql"],
         as_of=facts["until"],
-        schema_name=facts["schema_name"],
-        relation=facts["relation"],
+        table=PlannerReference(schema=facts["schema_name"], name=facts["relation"]),
         database=facts["database"],
     )

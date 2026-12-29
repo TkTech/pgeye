@@ -62,7 +62,8 @@ impl Collector for IndexSizesCollector {
                         CASE WHEN pg_has_role(current_user, 'pg_read_all_stats', 'USAGE')
                           THEN EXISTS (SELECT FROM pg_stat_progress_create_index b
                             WHERE b.datid = (SELECT oid FROM pg_database WHERE datname=current_database())
-                              AND (b.index_relid=i.oid OR b.relid=t.oid)) END
+                              AND (b.index_relid=i.oid OR b.relid=t.oid)) END,
+                        i.oid
                  FROM pg_index x
                  JOIN pg_class i  ON i.oid = x.indexrelid
                  JOIN pg_class t  ON t.oid = x.indrelid
@@ -104,6 +105,7 @@ impl Collector for IndexSizesCollector {
                 is_primary: row.get(5),
                 is_valid: row.get(6),
                 build_in_progress: row.get(10),
+                index_oid: row.get(11),
                 parent_schema: row.get(7),
                 parent_relation: row.get(8),
                 parent_index_name: row.get(9),

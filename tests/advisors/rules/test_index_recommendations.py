@@ -4,13 +4,14 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+import pgwhatif
 import pytest
 from asgiref.sync import async_to_sync, sync_to_async
 from django.db import connection
 from django.utils import timezone
 
 from apps.advisors.engine import _run_one, resolve_rule
-from apps.advisors.index_replay import addition
+from apps.advisors.index_replay import access_paths, addition
 from apps.advisors.models import (
     Finding,
     FindingIgnore,
@@ -22,12 +23,7 @@ from apps.advisors.rules.base import REGISTRY
 from apps.advisors.rules.index_recommendations import RULE_KEY
 from apps.advisors.rules.indexes import CatalogIndex
 from apps.collection.api.index_recommendations import partition_commands
-from apps.collection.api.planner import (
-    PlannerCatalogOut,
-    PlannerParent,
-    PlannerPartition,
-    PlannerRelation,
-)
+from apps.collection.api.planner import PlannerCatalogOut
 from apps.collection.models import (
     RelationColumnStats,
     RelationIdentity,
@@ -49,14 +45,17 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def seed_workload(target: Target, sql: str, indexes: list[CatalogIndex]) -> RelationSchemaSnapshot:
+def seed_workload(
+    target: Target, sql: str, indexes: list[CatalogIndex], *, schema: str = "public"
+) -> RelationSchemaSnapshot:
     now = timezone.now()
     target.server_version_num = 180002
     target.save(update_fields=["server_version_num"])
     row = RelationSchemaSnapshot.objects.create(
+        planner_metadata={"collation": "C"},
         target=target,
         database="app",
-        schema="public",
+        schema=schema,
         relation="orders",
         sampled_at=now,
         indexes=indexes,
@@ -66,7 +65,7 @@ def seed_workload(target: Target, sql: str, indexes: list[CatalogIndex]) -> Rela
         ],
     )
     identity = RelationIdentity.objects.create(
-        target=target, database="app", schema="public", relation="orders"
+        target=target, database="app", schema=schema, relation="orders"
     )
     TableStatsCursor.objects.create(identity=identity, last_sampled_at=now, n_live_tup=1000000)
     RelationSizeCursor.objects.create(
@@ -80,14 +79,14 @@ def seed_workload(target: Target, sql: str, indexes: list[CatalogIndex]) -> Rela
     RelationColumnStats.objects.create(
         target=target,
         database="app",
-        schema="public",
+        schema=schema,
         relation="orders",
         sampled_at=now,
         columns=[{"name": "id", "n_distinct": -1}, {"name": "status", "n_distinct": 5}],
     )
     StatementText.objects.create(target=target, fingerprint=21, query_text=sql)
     StatementTableRef.objects.create(
-        target=target, fingerprint=21, schema_name="public", relation="orders"
+        target=target, fingerprint=21, schema_name=schema, relation="orders"
     )
     seed_statement_delta(target, database="app", fingerprint=21, calls=500, total_exec_time_ms=3000)
     for source in ("statements", "relation_schemas", "tables", "index_usage", "index_sizes"):
@@ -182,6 +181,41 @@ def test_missing_references_withdraw_an_open_removal(
     assert not Finding.objects.filter(target=target, rule_key=RULE_KEY, status="open").exists()
 
 
+def test_saved_replay_preserves_inferred_search_path(target: Target) -> None:
+    seed_workload(
+        target, 'SELECT id FROM "Sales, East".orders WHERE id = $1', [], schema="Sales, East"
+    )
+    StatementText.objects.create(
+        target=target, fingerprint=22, query_text="SELECT id FROM orders WHERE id = $1"
+    )
+    StatementTableRef.objects.create(target=target, fingerprint=22, relation="orders")
+    seed_statement_delta(target, database="app", fingerprint=22, calls=500, total_exec_time_ms=3000)
+    evaluate(target)
+
+    evidence = IndexRecommendationEvidence.objects.get(finding__target=target)
+    assert {q["fingerprint"] for q in evidence.queries} == {"21", "22"}
+    for query in evidence.queries:
+        key = evidence.catalog_by_query[query["fingerprint"]]
+        snapshot = PlannerCatalogOut.model_validate(evidence.catalogs[key]).snapshot
+        assert snapshot.search_path == (["Sales, East"] if query["fingerprint"] == "22" else None)
+        plan = pgwhatif.plan(query["sql"], snapshot=snapshot)
+        assert access_paths(plan, {("Sales, East", "orders")})
+
+
+def test_unqualified_query_can_be_shadowed_by_a_view(target: Target) -> None:
+    row = seed_workload(target, "SELECT id FROM public.orders WHERE id = $1", [])
+    row.planner_metadata["unmodeled_schemas"] = ["archive"]
+    row.save(update_fields=["planner_metadata"])
+    StatementText.objects.create(
+        target=target, fingerprint=22, query_text="SELECT id FROM orders WHERE id = $1"
+    )
+    StatementTableRef.objects.create(target=target, fingerprint=22, relation="orders")
+    seed_statement_delta(target, database="app", fingerprint=22, calls=100, total_exec_time_ms=300)
+    evaluate(target)
+    evidence = IndexRecommendationEvidence.objects.get(finding__target=target)
+    assert [q["fingerprint"] for q in evidence.queries] == ["21"]
+
+
 def test_incomplete_attribution_allows_only_additions(
     target: Target, authed_client: AsyncClient
 ) -> None:
@@ -253,10 +287,11 @@ def test_partitioned_parent_recommends_one_index_and_replays_leaf_scans(
     parent.is_partitioned = True
     parent.partition_strategy = "range"
     parent.partition_key = ["status"]
-    parent.partitions = [{"schema": "public", "relation": "orders_active"}]
+    parent.partitions = [{"schema": "public", "relation": "orders_active", "bounds": "DEFAULT"}]
     parent.save()
     now = timezone.now()
     RelationSchemaSnapshot.objects.create(
+        planner_metadata={"collation": "C"},
         target=target,
         database="app",
         schema="public",
@@ -416,16 +451,20 @@ def test_partition_commands_build_a_valid_multilevel_index() -> None:
         ("leaf", "branch", None),
     ]:
         rows.append(
-            PlannerRelation(
-                schema_name=schema,
+            pgwhatif.Relation(
+                schema=schema,
                 name=name,
                 rows=0,
                 pages=0,
                 catalog_tuples=0,
                 catalog_pages=0,
                 all_visible_pages=0,
-                partition_by=PlannerPartition(strategy="range", columns=[key]) if key else None,
-                partition_parent=PlannerParent(schema_name=schema, name=parent, bounds="DEFAULT")
+                partition_by=pgwhatif.PartitionKey(strategy="range", columns=[key])
+                if key
+                else None,
+                partition_parent=pgwhatif.PartitionParent(
+                    schema=schema, name=parent, bounds="DEFAULT"
+                )
                 if parent
                 else None,
                 foreign_keys=[],
@@ -433,7 +472,7 @@ def test_partition_commands_build_a_valid_multilevel_index() -> None:
                 columns=[],
             )
         )
-    catalog = PlannerCatalogOut(version=18, settings={}, warnings=[], relations=rows)
+    catalog = PlannerCatalogOut(snapshot=pgwhatif.Snapshot(version=18, relations=rows), warnings=[])
     change = addition(schema, "root", ("id",), set(), ("day",))
     with connection.cursor() as cursor:
         cursor.execute(f"CREATE SCHEMA {schema}")

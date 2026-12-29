@@ -1,3 +1,4 @@
+import { chartTooltipStyle } from './tooltipStyle';
 import { useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import uPlot from 'uplot';
@@ -597,15 +598,9 @@ export function TimeSeries({
             left: 0,
             display: 'none',
             pointerEvents: 'none',
-            background: 'var(--pg-chart-tooltip-bg)',
-            border: '1px solid var(--pg-chart-tooltip-border)',
-            color: 'var(--pg-chart-tooltip-fg)',
-            padding: '6px 8px',
-            fontSize: 12,
-            borderRadius: 4,
+            ...chartTooltipStyle,
             whiteSpace: 'nowrap',
             zIndex: 10,
-            boxShadow: '0 2px 6px rgba(0,0,0,0.08)',
           }}
         />
         {viewport && annotationLayout && !showLoadingOverlay && <ChartNotches layout={annotationLayout} viewport={viewport} />}

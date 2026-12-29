@@ -4,12 +4,9 @@
  * pgeye API
  * OpenAPI spec version: 1.0.0
  */
-import type { PlannerCatalogOutSettings } from './plannerCatalogOutSettings';
-import type { PlannerRelation } from './plannerRelation';
+import type { Snapshot } from './snapshot';
 
 export interface PlannerCatalogOut {
-  version: number | null;
-  relations: PlannerRelation[];
-  settings: PlannerCatalogOutSettings;
+  snapshot: Snapshot;
   warnings: string[];
 }

@@ -5,10 +5,11 @@
  * OpenAPI spec version: 1.0.0
  */
 
-export interface PlannerForeignKey {
-  name: string;
+export interface ForeignKey {
   columns: string[];
-  ref_schema: string;
   ref_relation: string;
   ref_columns: string[];
+  ref_schema?: string | null;
+  name?: string | null;
+  ref_index?: string | null;
 }

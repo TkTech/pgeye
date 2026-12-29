@@ -1,5 +1,6 @@
 import { ResponsiveContainer, Tooltip, Treemap as RTreemap } from 'recharts';
 import { fmtBytes } from '@/lib/format';
+import { rechartsTooltipProps } from './tooltipStyle';
 import { chartColorVar } from '@/lib/chartColor';
 import { useTranslation } from 'react-i18next';
 
@@ -113,15 +114,7 @@ export function Treemap({ data, onSelect, height = 380, formatValue = fmtBytes }
         content={<Tile formatValue={formatValue} onSelect={onSelect} />}
       >
         <Tooltip
-          contentStyle={{
-            background: 'var(--pg-chart-tooltip-bg)',
-            border: '1px solid var(--pg-chart-tooltip-border)',
-            color: 'var(--pg-chart-tooltip-fg)',
-            fontSize: 12,
-            padding: '6px 8px',
-          }}
-          itemStyle={{ color: 'var(--pg-chart-tooltip-fg)' }}
-          labelStyle={{ color: 'var(--pg-chart-tooltip-fg)' }}
+          {...rechartsTooltipProps}
           formatter={
             ((value: unknown, _name: unknown, item: { payload?: TreemapNode }) => [
               formatValue(Number(value)),

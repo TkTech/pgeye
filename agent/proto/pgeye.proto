@@ -426,6 +426,7 @@ message RelationSizeSnapshot {
 }
 
 message IndexSizeSnapshot {
+  uint32 index_oid = 24;
   optional bool build_in_progress = 23;
   int64  sampled_at_unix_micros = 1;
   string database = 2;
@@ -455,6 +456,9 @@ message TableColumn {
   string default_expr = 5;         // pg_get_expr(adbin, adrelid); may be empty
   string comment = 6;
   bool not_null_unvalidated = 7; // PostgreSQL 18+ allows NOT NULL NOT VALID.
+  string identity = 8; // attidentity: a (always) or d (by default).
+  string generated = 9; // attgenerated: s (stored) or v (virtual).
+  string collation = 10; // Empty for the type's default collation.
 }
 
 message TableIndexDef {
@@ -470,12 +474,28 @@ message TableIndexDef {
   repeated string key_columns = 8;
   bool   is_exclusion = 9;         // pg_index.indisexclusion
   optional bool is_immediate = 10;  // pg_index.indimmediate; absent on older agents
+  optional bool constraint_backed = 11;
+  string parent_schema = 12;
+  string parent_index = 13;
+  bool referenced_by_fk = 14;
+  repeated string attribute_names = 16; // Catalog names by index key position, including expressions.
+  repeated string tablespace_options = 17;
+  bool has_tablespace = 18;
+  uint32 index_oid = 19; // Match expression statistics across independent catalog reads.
+  string exclusion_definition = 15; // ALTER TABLE ... ADD CONSTRAINT ... EXCLUDE, including its operators.
 }
 
 message TablePartitionChild {
   string schema = 1;
   string relation = 2;
   string bounds = 3;               // pg_get_expr(relpartbound, oid)
+}
+
+message TableCheckDef {
+  string name = 1;
+  string expression = 2;
+  bool validated = 3;
+  bool no_inherit = 4;
 }
 
 message RelationSchemaSnapshot {
@@ -518,6 +538,19 @@ message RelationSchemaSnapshot {
   // dedicated hypertable layout for this table; the matching
   // HypertableSnapshot row carries the actual size / compression data.
   bool   is_hypertable = 40;
+  repeated string planner_limitations = 41;
+  string database_collation = 42;
+  repeated TableCheckDef checks = 43;
+  bool checks_incomplete = 44;
+  repeated string relation_options = 45;
+  string access_method = 46;
+  string partition_definition = 47;
+  repeated string rewrite_rules = 48;
+  repeated string database_tablespace_options = 49;
+  repeated string tablespace_options = 50;
+  bool has_tablespace = 51;
+  // Schemas containing a same-named relation omitted from the planner catalog.
+  repeated string unmodeled_schemas = 52;
 }
 
 message ForeignKeyDef {
@@ -528,6 +561,7 @@ message ForeignKeyDef {
   bool inherited = 5;
   repeated string ref_columns = 6;
   bool not_enforced = 7; // PostgreSQL 18+ NOT ENFORCED foreign key.
+  string ref_index = 8;
 }
 
 // ---------------------------------------------------------------------------
@@ -599,6 +633,7 @@ message ColumnStatsSnapshot {
   repeated ExtendedStatistics extended_statistics = 11;
   // An absent source leaves the last successful extended sample intact.
   optional bool extended_stats_via_helper = 12;
+  uint32 index_oid = 13; // Nonzero for expression index statistics.
 
   // False when the agent read pg_stats directly rather than through the
   // helper. pg_stats filters rows by has_column_privilege, so without the

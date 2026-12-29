@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import datetime
 from typing import NamedTuple
 from uuid import UUID
 
+import pgwhatif
 from asgiref.sync import sync_to_async
-from django.db.models import Q
+from django.db.models import Max, Q, QuerySet
 from django.http import HttpRequest
 from ninja import Schema
 from ninja.errors import HttpError
-from pydantic import Field
+from ninja.params.functions import Query
+from pydantic import Field, TypeAdapter
 
 from apps.ingest.coverage import extended_stats_sources
 from apps.targets.models import Target
@@ -18,124 +22,28 @@ from ._common import resolve_block_size, resolve_target, router
 from .server_config import _server_settings
 
 
-class PlannerReference(Schema):
+@dataclass
+class PlannerReference:
     name: str
-    schema_name: str | None = None
+    schema: str | None = None
 
 
 class PlannerCatalogIn(Schema):
     database: str = Field(max_length=200)
     references: list[PlannerReference] = Field(max_length=256)
-
-
-class PlannerScalars(Schema):
-    null_frac: float | None = None
-    n_distinct: float | None = None
-    avg_width: int | None = None
-    correlation: float | None = None
-
-
-class PlannerColumn(PlannerScalars):
-    name: str
-    type: str
-    nullable: bool
-    inherited_stats: PlannerScalars | None = None
-
-
-class PlannerPartition(Schema):
-    strategy: str
-    columns: list[str]
-
-
-class PlannerParent(Schema):
-    schema_name: str
-    name: str
-    bounds: str
-
-
-class PlannerForeignKey(Schema):
-    name: str
-    columns: list[str]
-    ref_schema: str
-    ref_relation: str
-    ref_columns: list[str]
-
-
-class PlannerDistinctCount(Schema):
-    columns: list[str]
-    count: float
-
-
-class PlannerFunctionalDependency(Schema):
-    determinants: list[str]
-    dependent: str
-    degree: float
-
-
-class PlannerExtendedStatistics(Schema):
-    columns: list[str]
-    inherited: bool
-    ndistinct: list[PlannerDistinctCount]
-    dependencies: list[PlannerFunctionalDependency]
-
-
-class PlannerIndex(Schema):
-    primary: bool = False
-    immediate: bool = True
-    name: str
-    definition: str
-    columns: list[str]
-    pages: int | None = None
-
-
-class PlannerRelation(Schema):
-    schema_name: str
-    name: str
-    rows: int | None
-    pages: int | None
-    catalog_tuples: float | None
-    catalog_pages: int | None
-    all_visible_pages: int | None
-    partition_by: PlannerPartition | None
-    partition_parent: PlannerParent | None
-    extended_statistics: list[PlannerExtendedStatistics] = Field(default_factory=list)
-    foreign_keys: list[PlannerForeignKey]
-    columns: list[PlannerColumn]
-    indexes: list[PlannerIndex]
+    search_path: str | None = Field(default=None, max_length=4096)
 
 
 class PlannerCatalogOut(Schema):
-    version: int | None
-    relations: list[PlannerRelation]
-    settings: dict[str, str]
+    snapshot: pgwhatif.Snapshot
     warnings: list[str]
 
 
-_COST_SETTINGS = {
-    "search_path",
-    "seq_page_cost",
-    "random_page_cost",
-    "cpu_tuple_cost",
-    "cpu_index_tuple_cost",
-    "cpu_operator_cost",
-    "effective_cache_size",
-    "work_mem",
-    "hash_mem_multiplier",
-    "effective_io_concurrency",
-    "parallel_setup_cost",
-    "parallel_tuple_cost",
-    "parallel_leader_participation",
-    "max_parallel_workers_per_gather",
-    "min_parallel_table_scan_size",
-    "min_parallel_index_scan_size",
-    "join_collapse_limit",
-    "from_collapse_limit",
-    "geqo",
-    "geqo_threshold",
-    "geqo_seed",
-    "cursor_tuple_fraction",
-    "recursive_worktable_factor",
-}
+# Read only planner fields from the JSON stored by the collector.
+_column_stats = TypeAdapter(pgwhatif.ColumnStats)
+_extended_stat = TypeAdapter(pgwhatif.ExtendedStatistics)
+_foreign_key = TypeAdapter(pgwhatif.ForeignKey)
+_checks = TypeAdapter(list[pgwhatif.Check])
 
 
 class _Size(NamedTuple):
@@ -166,84 +74,236 @@ def _total(values: list[int | None]) -> int | None:
     return sum(v for v in values if v is not None)
 
 
+def _relation_filter(keys: set[tuple[str, str]]) -> Q:
+    by_schema: dict[str, list[str]] = {}
+    for schema, name in sorted(keys):
+        by_schema.setdefault(schema, []).append(name)
+    query = Q(pk__in=[])
+    for schema, names in by_schema.items():
+        query |= Q(schema=schema, relation__in=names)
+    return query
+
+
+def _resolve_references(
+    rows: QuerySet[RelationSchemaSnapshot], payload: PlannerCatalogIn, major: int
+) -> tuple[set[tuple[str, str]], list[str] | None]:
+    wanted = {(r.schema, r.name) for r in payload.references if r.schema is not None}
+    unqualified = {r.name for r in payload.references if r.schema is None}
+    if not unqualified:
+        return wanted, None
+
+    captured: dict[str, set[str]] = {}
+    omitted: dict[str, set[str]] = {}
+    for name, schema, others in rows.filter(relation__in=unqualified).values_list(
+        "relation", "schema", "planner_metadata__unmodeled_schemas"
+    ):
+        captured.setdefault(name, set()).add(schema)
+        omitted.setdefault(name, set()).update(others or [])
+
+    if payload.search_path is None:
+        inferred = set()
+        for name, schemas in captured.items():
+            if len(schemas) != 1 or omitted[name]:
+                raise HttpError(
+                    422, f"Qualify {name} or supply the executing session's resolved search_path."
+                )
+            (schema,) = schemas
+            wanted.add((schema, name))
+            inferred.add(schema)
+        return wanted, sorted(inferred) if inferred - {"public"} else None
+
+    try:
+        path = pgwhatif.parse_search_path(payload.search_path, version=major)
+    except pgwhatif.PlanError as exc:
+        raise HttpError(422, str(exc)) from exc
+    lookup = path if "pg_catalog" in path else ["pg_catalog", *path]
+
+    # Changing the path requires a new catalog if it could select another relation.
+    pin_path = False
+    for name, schemas in captured.items():
+        candidates = schemas | omitted[name]
+        first = next((ns for ns in lookup if ns in candidates), None)
+        if first in omitted[name]:
+            raise HttpError(
+                422,
+                f"Qualify {name} or supply the executing session's resolved search_path "
+                "with a supported table first.",
+            )
+        if first is not None:
+            wanted.add((first, name))
+        if candidates != {first}:
+            pin_path = True
+    return wanted, path if pin_path else None
+
+
 def _catalog(
-    target: Target, payload: PlannerCatalogIn, *, for_recommendation: bool = False
+    target: Target,
+    payload: PlannerCatalogIn,
+    *,
+    as_of_ms: int | None = None,
+    for_recommendation: bool = False,
 ) -> PlannerCatalogOut:
     database = dict(target=target, database=payload.database)
     schema_rows = RelationSchemaSnapshot.objects.filter(**database)
-    wanted: dict[str, set[str | None]] = {}
-    for ref in payload.references:
-        wanted.setdefault(ref.name, set()).add(ref.schema_name)
+    major = (
+        target.server_version_num // 10000 if target.server_version_num else max(pgwhatif.versions)
+    )
+    if major not in pgwhatif.versions:
+        raise HttpError(422, f"PostgreSQL {major} is unavailable for replay.")
+    wanted, resolved_path = _resolve_references(schema_rows, payload, major)
     selected = {
         (rel.schema, rel.relation): rel
-        for rel in schema_rows.filter(relation__in=wanted).order_by("schema", "relation")
-        if None in wanted[rel.relation] or rel.schema in wanted[rel.relation]
+        for rel in schema_rows.filter(_relation_filter(wanted)).order_by("schema", "relation")
     }
-    frontier = list(selected.values())
     warnings: list[str] = []
-    while frontier:
+
+    def validate_partitions(rows: list[RelationSchemaSnapshot]) -> None:
         if for_recommendation and any(
-            rel.is_hypertable
-            or rel.schema == "_timescaledb_internal"
-            or rel.columns_truncated
-            or rel.indexes_truncated
-            or rel.foreign_keys_truncated
-            for rel in frontier
+            rel.is_hypertable or rel.schema == "_timescaledb_internal" for rel in rows
         ):
             raise HttpError(422, "Index recommendations require complete, supported relations.")
-        frontier = [rel for rel in frontier if rel.is_partitioned and not rel.is_hypertable]
-        for rel in frontier:
-            if rel.partitions_truncated or not (rel.partition_strategy and rel.partition_key):
+        for rel in rows:
+            if not rel.is_partitioned or rel.is_hypertable:
+                continue
+            if rel.partitions_truncated or not (
+                rel.partition_strategy
+                and (rel.partition_key or rel.planner_metadata.get("partition_definition"))
+            ):
                 raise HttpError(
                     422,
                     f"Cannot plan {rel.schema}.{rel.relation} with incomplete partition metadata.",
                 )
-        children = {(p["schema"], p["relation"]) for rel in frontier for p in rel.partitions}
-        children.difference_update(selected)
-        if for_recommendation and len(selected) + len(children) > 256:
+
+    def load(keys: set[tuple[str, str]]) -> list[RelationSchemaSnapshot]:
+        keys.difference_update(selected)
+        if for_recommendation and len(selected) + len(keys) > 256:
             raise HttpError(422, "The partition hierarchy exceeds the background replay budget.")
-        if not children:
-            break
-        query = Q(pk__in=[])
-        for schema in sorted({key[0] for key in children}):
-            query |= Q(schema=schema, relation__in=[name for ns, name in children if ns == schema])
-        frontier = list(schema_rows.filter(query).order_by("schema", "relation"))
-        if len(frontier) != len(children):
-            missing = sorted(children - {(rel.schema, rel.relation) for rel in frontier})
+        if not keys:
+            return []
+        frontier = list(schema_rows.filter(_relation_filter(keys)).order_by("schema", "relation"))
+        if len(frontier) != len(keys):
+            missing = sorted(keys - {(rel.schema, rel.relation) for rel in frontier})
             schema, name = missing[0]
             raise HttpError(
                 422, f"The collected partition definition for {schema}.{name} is missing."
             )
+        validate_partitions(frontier)
         selected.update({(rel.schema, rel.relation): rel for rel in frontier})
+        return frontier
+
+    def load_children(frontier: list[RelationSchemaSnapshot]) -> list[RelationSchemaSnapshot]:
+        frontier = [rel for rel in frontier if rel.is_partitioned and not rel.is_hypertable]
+        children = {(p["schema"], p["relation"]) for rel in frontier for p in rel.partitions}
+        if frontier:
+            parents = {(rel.schema, rel.relation): rel for rel in frontier}
+            # Newer rows can reflect ATTACH. Older rows may describe detached partitions.
+            child_rows = schema_rows.filter(
+                partition_of_relation__in={rel.relation for rel in frontier},
+                sampled_at__gte=min(rel.sampled_at for rel in frontier),
+            ).values_list(
+                "partition_of_schema", "partition_of_relation", "schema", "relation", "sampled_at"
+            )
+            for ns, name, child_ns, child_name, stamp in child_rows:
+                parent = parents.get((ns, name))
+                if parent and stamp >= parent.sampled_at:
+                    children.add((child_ns, child_name))
+        return load(children)
+
+    frontier = list(selected.values())
+    validate_partitions(frontier)
+    while frontier:
+        frontier = load_children(frontier)
+    scanned = set(selected)
+
+    # Query Lab can enable constraint_exclusion after loading the catalog.
+    frontier = list(selected.values())
+    while frontier:
+        frontier = load(
+            {
+                (rel.partition_of_schema, rel.partition_of_relation)
+                for rel in frontier
+                if rel.partition_of_schema and rel.partition_of_relation
+            }
+        )
+
+    # A DEFAULT bound is the complement of its siblings' bounds.
+    default_parents = {
+        (rel.partition_of_schema, rel.partition_of_relation)
+        for rel in selected.values()
+        if rel.partition_bounds == "DEFAULT"
+    }
+    load_children([selected[key] for key in default_parents - scanned if key in selected])
+
+    for relation in selected.values():
+        if (
+            relation.columns_truncated
+            or relation.indexes_truncated
+            or relation.foreign_keys_truncated
+        ):
+            raise HttpError(
+                422, f"The schema snapshot for {relation.schema}.{relation.relation} is truncated."
+            )
+        limitations = relation.planner_metadata.get("limitations", [])
+        if limitations:
+            name = f"{relation.schema}.{relation.relation}"
+            raise HttpError(422, f"Cannot replay {name} with {', '.join(limitations)}.")
+    linked_children = set()
     for parent_key, parent in selected.items():
         if not parent.is_partitioned or parent.is_hypertable:
             continue
         for child_ref in parent.partitions:
-            child = selected[child_ref["schema"], child_ref["relation"]]
+            child = selected.get((child_ref["schema"], child_ref["relation"]))
+            if child is None:
+                continue
             if (
-                child.partition_of_schema,
-                child.partition_of_relation,
-            ) != parent_key or not child.partition_bounds:
+                (child.partition_of_schema, child.partition_of_relation) != parent_key
+                or not child.partition_bounds
+                or child.partition_bounds != child_ref.get("bounds")
+            ):
                 raise HttpError(
                     422,
                     f"The collected partition bounds for {child.schema}.{child.relation} "
-                    "are incomplete.",
+                    "are missing or disagree with the parent.",
                 )
+            linked_children.add((child.schema, child.relation))
+    for key, child in selected.items():
+        parent = selected.get((child.partition_of_schema, child.partition_of_relation))
+        if parent and not parent.is_hypertable and key not in linked_children:
+            raise HttpError(
+                422, f"The parent snapshot does not list partition {child.schema}.{child.relation}."
+            )
     scope = {**database, "relation__in": {name for _, name in selected}}
     block_size = resolve_block_size(str(target.pk))
     _, gucs = _server_settings(str(target.pk))
-    settings = {
-        g["name"]: g["value"]
-        for g in gucs
-        if (g["name"] in _COST_SETTINGS or g["name"].startswith("enable_")) and g.get("value")
-    }
+    supported = pgwhatif.planner_settings(major)
+    settings = {g["name"]: g["value"] for g in gucs if g["name"] in supported and g.get("value")}
+    # The collector's session settings can differ from the application's.
+    settings.pop("TimeZone", None)
+    settings.pop("timezone_abbreviations", None)
+    settings.pop("DateStyle", None)
+    settings.pop("IntervalStyle", None)
+    if resolved_path is not None:
+        settings.pop("search_path", None)
+    else:
+        settings["search_path"] = (
+            payload.search_path if payload.search_path is not None else "public"
+        )
     # pg_settings.setting is already in the GUC's implicit unit. For page-count
     # settings the extracted engines use their compiled block size.
     if block_size != 8192:
         warnings.append(
             f"The target uses {block_size}-byte pages. The planner build uses 8192-byte pages."
         )
-    stats = {(s.schema, s.relation): s for s in RelationColumnStats.objects.filter(**scope)}
+    stats_names = {name for _, name in selected} | {
+        idx["index_name"]
+        for rel in selected.values()
+        for idx in rel.indexes
+        if "" in idx.get("key_columns", [])
+    }
+    stats = {
+        (s.schema, s.relation): s
+        for s in RelationColumnStats.objects.filter(**database, relation__in=stats_names)
+    }
     size_names = {name for _, name in selected}
     for rel in selected.values():
         if rel.is_hypertable and not rel.partitions_truncated:
@@ -263,10 +323,10 @@ def _catalog(
         )
     }
     index_sizes = {
-        (schema, table, index): size
-        for schema, table, index, size in IndexIdentity.objects.filter(**scope).values_list(
-            "schema", "relation", "index_name", "size_cursor__size_bytes"
-        )
+        (schema, name, oid): size
+        for schema, name, oid, size in IndexIdentity.objects.filter(
+            **scope, size_cursor__index_oid__isnull=False
+        ).values_list("schema", "index_name", "size_cursor__index_oid", "size_cursor__size_bytes")
     }
     relations = []
     for key, rel in selected.items():
@@ -311,12 +371,18 @@ def _catalog(
             inherited = scalar_stats.get((c["name"], True))
             if rel.is_hypertable and inherited:
                 s = inherited
+            generated = c.get("generated")
             columns.append(
-                PlannerColumn(
+                pgwhatif.Column(
                     name=c["name"],
                     type=c["data_type"],
+                    default_expr=None if generated else c.get("default_expr") or None,
+                    generation_expr=c.get("default_expr") if generated else None,
+                    generated={"s": "stored", "v": "virtual"}.get(generated),
+                    identity={"a": "always", "d": "by default"}.get(c.get("identity")),
+                    collation=c.get("collation"),
                     nullable=c["nullable"] or c.get("not_null_unvalidated", False),
-                    inherited_stats=PlannerScalars.model_validate(inherited) if inherited else None,
+                    inherited_stats=_column_stats.validate_python(inherited) if inherited else None,
                     null_frac=s.get("null_frac"),
                     avg_width=s.get("avg_width"),
                     n_distinct=s.get("n_distinct"),
@@ -329,35 +395,73 @@ def _catalog(
             # Schema and ANALYZE snapshots arrive independently.
             if not column_names.issuperset(obj["columns"]):
                 continue
-            stat = PlannerExtendedStatistics.model_validate(obj)
+            stat = _extended_stat.validate_python(obj)
             if rel.is_hypertable:
                 if not stat.inherited:
                     continue
                 stat.inherited = False  # The synthetic heap represents all chunks.
             extended_statistics.append(stat)
-        indexes = []
+        indexes: list[pgwhatif.Index | pgwhatif.IndexDefinition] = []
         for idx in rel.indexes:
             if not idx.get("is_valid", True):
                 continue
             name = idx["index_name"]
-            if idx.get("is_unique") and idx.get("is_exclusion"):
-                warnings.append(f"Temporal index {name} uses WITHOUT OVERLAPS and was omitted.")
-                continue
-            index_bytes = None if rel.is_hypertable else index_sizes.get((*key, name))
+            exclusion = idx.get("is_exclusion")
+            if idx.get("is_unique") and exclusion:
+                raise HttpError(
+                    422,
+                    f"Cannot replay {rel.schema}.{rel.relation} because its constraint "
+                    f"{name} uses WITHOUT OVERLAPS, which the planner snapshot cannot represent.",
+                )
+            definition = idx.get("exclusion_definition") if exclusion else idx["definition"]
+            if not definition and exclusion:
+                raise HttpError(
+                    422, f"The exclusion constraint definition for {name} was not captured."
+                )
+            index_bytes = (
+                None
+                if rel.is_hypertable or rel.is_partitioned
+                else index_sizes.get((rel.schema, name, idx.get("index_oid")))
+            )
             primary = idx.get("is_primary", False)
             immediate = idx.get("is_immediate")
             if idx.get("is_unique") and immediate is None:
-                warnings.append(
-                    f"The agent did not capture whether {name} is deferrable. "
-                    "The simulation treats it as an ordinary unique index. Update the agent "
-                    "to capture its constraint semantics."
+                raise HttpError(422, f"The captured index {name} is missing constraint metadata.")
+            measured = stats.get((rel.schema, name))
+            by_attribute = (
+                {c["name"]: c for c in measured.columns if not c.get("inherited")}
+                if measured and measured.index_oid and measured.index_oid == idx.get("index_oid")
+                else {}
+            )
+            expression_stats = [
+                pgwhatif.IndexColumnStats(
+                    position=pos,
+                    **{
+                        k: values[k]
+                        for k in ("null_frac", "avg_width", "n_distinct", "correlation")
+                        if k in values
+                    },
                 )
+                for pos, (key_column, attribute) in enumerate(
+                    zip(idx.get("key_columns", []), idx.get("attribute_names", []), strict=False), 1
+                )
+                if not key_column and (values := by_attribute.get(attribute))
+            ]
             indexes.append(
-                PlannerIndex(
+                pgwhatif.IndexDefinition(
                     name=name,
-                    primary=primary and immediate is not None,
-                    immediate=immediate if idx.get("is_unique") and immediate is not None else True,
-                    definition=idx["definition"],
+                    expression_stats=expression_stats or None,
+                    tablespace_options=idx.get("tablespace_options"),
+                    constraint=idx.get("constraint"),
+                    referenced_by_fk=idx.get("referenced_by_fk", False),
+                    constraint_keys=idx.get("key_columns")
+                    if not exclusion and (primary or idx.get("constraint"))
+                    else None,
+                    parent_index=idx.get("parent_index"),
+                    parent_schema=idx.get("parent_schema"),
+                    primary=primary,
+                    immediate=immediate if idx.get("is_unique") or exclusion else True,
+                    definition=definition,
                     columns=idx.get("columns", []),
                     pages=None
                     if index_bytes is None
@@ -370,35 +474,49 @@ def _catalog(
             rel.is_partitioned
             and not rel.is_hypertable
             and rel.partition_strategy
-            and rel.partition_key
+            and (rel.partition_key or rel.planner_metadata.get("partition_definition"))
         ):
-            partition = PlannerPartition(strategy=rel.partition_strategy, columns=rel.partition_key)
+            strategy = rel.partition_strategy
+            if strategy not in ("range", "list", "hash"):
+                raise HttpError(
+                    422, f"Unknown partition strategy {strategy!r} on {rel.schema}.{rel.relation}."
+                )
+            definition = rel.planner_metadata.get("partition_definition") or None
+            partition = pgwhatif.PartitionKey(
+                strategy=strategy,
+                columns=[] if definition else rel.partition_key,
+                definition=definition,
+            )
         if (
             rel.partition_of_schema,
             rel.partition_of_relation,
         ) in selected and rel.partition_bounds:
-            parent = PlannerParent(
-                schema_name=rel.partition_of_schema,
+            parent = pgwhatif.PartitionParent(
+                schema=rel.partition_of_schema,
                 name=rel.partition_of_relation,
                 bounds=rel.partition_bounds,
             )
-        if rel.columns_truncated or rel.indexes_truncated or rel.foreign_keys_truncated:
-            warnings.append(f"The schema snapshot for {rel.schema}.{rel.relation} is truncated.")
         foreign_keys = []
         for fk in rel.foreign_keys:
             if fk.get("not_enforced") or (fk["ref_schema"], fk["ref_relation"]) not in selected:
                 continue
             if fk.get("ref_columns"):
-                foreign_keys.append(PlannerForeignKey.model_validate(fk))
+                foreign_keys.append(_foreign_key.validate_python(fk))
             else:
                 warnings.append(
                     f"Foreign key {fk['name']} lacks referenced columns in this snapshot."
                 )
         relations.append(
-            PlannerRelation(
-                schema_name=rel.schema,
+            pgwhatif.Relation(
+                schema=rel.schema,
                 name=rel.relation,
                 columns=columns,
+                reloptions=rel.planner_metadata.get("reloptions") or None,
+                access_method=rel.planner_metadata.get("access_method") or None,
+                tablespace_options=rel.planner_metadata.get("tablespace_options"),
+                rewrite_rules=rel.planner_metadata.get("rewrite_rules") or None,
+                checks_incomplete=rel.planner_metadata.get("checks_incomplete", False),
+                checks=_checks.validate_python(rel.planner_metadata.get("checks", [])),
                 indexes=indexes,
                 rows=size.rows,
                 pages=size.pages,
@@ -424,12 +542,55 @@ def _catalog(
         warnings.append(
             "The snapshot uses the latest collected metadata. Session settings can differ."
         )
+    metadata = [rel.planner_metadata for rel in selected.values()]
+    if not metadata:
+        # A table-free expression can still depend on the database collation.
+        metadata = [
+            schema_rows.order_by("-sampled_at").values_list("planner_metadata", flat=True).first()
+            or {}
+        ]
+    collations = {m.get("collation") or "unknown" for m in metadata}
+    if len(collations) > 1:
+        raise HttpError(422, "The captured database collations disagree.")
+    tablespaces = {tuple(sorted(m.get("database_tablespace_options", []))) for m in metadata}
+    if len(tablespaces) > 1:
+        raise HttpError(422, "The captured default tablespace settings disagree.")
     return PlannerCatalogOut(
-        version=target.server_version_num // 10000 if target.server_version_num else None,
-        relations=relations,
-        settings=settings,
+        snapshot=pgwhatif.Snapshot(
+            database_collation=collations.pop(),
+            search_path=resolved_path,
+            require_session_timezone=True,
+            require_session_datestyle=True,
+            require_session_intervalstyle=True,
+            tablespace_options=list(tablespaces.pop()) or None,
+            version=target.server_version_num // 10000 if target.server_version_num else None,
+            relations=relations,
+            settings=settings,
+            as_of_unix_ms=as_of_ms,
+        ),
         warnings=warnings,
     )
+
+
+class PlannerDatabase(Schema):
+    database: str
+    schema_sampled_at: datetime
+
+
+@router.get(
+    "/{target_id}/planner/databases",
+    response=list[PlannerDatabase],
+    operation_id="planner_databases",
+)
+async def planner_databases(request: HttpRequest, target_id: UUID) -> list[PlannerDatabase]:
+    target = await resolve_target(request, target_id)
+    captures = (
+        RelationSchemaSnapshot.objects.filter(target=target)
+        .values("database")
+        .annotate(schema_sampled_at=Max("sampled_at"))
+        .order_by("database")
+    )
+    return [PlannerDatabase(**capture) async for capture in captures]
 
 
 @router.post(
@@ -442,8 +603,9 @@ async def planner_catalog(
     return await sync_to_async(_catalog)(await resolve_target(request, target_id), payload)
 
 
-class PlannerTableName(Schema):
-    schema_name: str
+@dataclass
+class PlannerTableName:
+    schema: str
     name: str
     columns: list[str]
 
@@ -463,17 +625,17 @@ async def planner_completions(
     target_id: UUID,
     database: str,
     prefix: str = "",
-    schema_name: str | None = None,
+    namespace: str | None = Query(None, alias="schema"),
     table: str | None = None,
 ) -> PlannerCompletionsOut:
     """Suggest identifiers at the cursor; read column metadata only for an exact table."""
     target = await resolve_target(request, target_id)
     relations = RelationSchemaSnapshot.objects.filter(target=target, database=database)
-    scoped = relations.filter(schema=schema_name or "public")
+    scoped = relations.filter(schema=namespace or "public")
     if table is not None:
         tables = [
-            PlannerTableName(schema_name=schema, name=name, columns=[c["name"] for c in columns])
-            async for schema, name, columns in scoped.filter(relation=table).values_list(
+            PlannerTableName(schema=table_schema, name=name, columns=[c["name"] for c in columns])
+            async for table_schema, name, columns in scoped.filter(relation=table).values_list(
                 "schema", "relation", "columns"
             )
         ]
@@ -481,7 +643,7 @@ async def planner_completions(
 
     limit = 50
     schemas: list[str] = []
-    if schema_name is None:
+    if namespace is None:
         schemas = [
             schema
             async for schema in relations.filter(schema__istartswith=prefix)
@@ -490,8 +652,8 @@ async def planner_completions(
             .distinct()[:limit]
         ]
     tables = [
-        PlannerTableName(schema_name=schema, name=name, columns=[])
-        async for schema, name in scoped.filter(relation__istartswith=prefix)
+        PlannerTableName(schema=table_schema, name=name, columns=[])
+        async for table_schema, name in scoped.filter(relation__istartswith=prefix)
         .order_by("relation")
         .values_list("schema", "relation")[:limit]
     ]

@@ -55,10 +55,10 @@ export function catalogCompletion(target: string, database: string) {
     try {
       if (alias?.length || second) {
         const tablePath = alias ?? qualifiers;
-        pages = [await lookup({ schema_name: tablePath.length > 1 ? tablePath[0]! : 'public', table: tablePath.at(-1)! })];
+        pages = [await lookup({ schema: tablePath.length > 1 ? tablePath[0]! : 'public', table: tablePath.at(-1)! })];
       } else if (first) {
         // A single qualifier may name either a schema or a table in public.
-        pages = await Promise.all([lookup({ schema_name: first, prefix }), lookup({ table: first })]);
+        pages = await Promise.all([lookup({ schema: first, prefix }), lookup({ table: first })]);
       } else {
         pages = [await lookup({ prefix })];
       }
@@ -71,8 +71,8 @@ export function catalogCompletion(target: string, database: string) {
     for (const page of pages) {
       for (const name of page.schemas) if (!schemas.has(name)) schemas.set(name, new Map());
       for (const table of page.tables) {
-        if (!schemas.has(table.schema_name)) schemas.set(table.schema_name, new Map());
-        schemas.get(table.schema_name)!.set(table.name, table.columns);
+        if (!schemas.has(table.schema)) schemas.set(table.schema, new Map());
+        schemas.get(table.schema)!.set(table.name, table.columns);
       }
     }
     const schema = Object.fromEntries([...schemas].map(([name, tables]) => [name, Object.fromEntries(tables)]));

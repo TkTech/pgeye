@@ -7,8 +7,8 @@ function umami(mode: string): Plugin {
   const siteId = env.PGEYE_UMAMI_SITE_ID?.trim();
   return {
     name: 'umami',
-    transformIndexHtml() {
-      if (!siteId) return [];
+    transformIndexHtml(_, context) {
+      if (!siteId || context.originalUrl?.split('?')[0]?.replace(/\/$/, '') === '/app/query-lab') return [];
       return [{
         tag: 'script',
         attrs: {

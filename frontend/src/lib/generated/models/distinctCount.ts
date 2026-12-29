@@ -5,4 +5,7 @@
  * OpenAPI spec version: 1.0.0
  */
 
-export type PlannerCatalogOutSettings = {[key: string]: string};
+export interface DistinctCount {
+  columns: string[];
+  count: number;
+}

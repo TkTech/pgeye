@@ -378,6 +378,7 @@ MAX_COLUMNS_PER_RELATION = 500
 MAX_INDEXES_PER_RELATION = 200
 MAX_PARTITIONS_PER_RELATION = 5000
 MAX_FOREIGN_KEYS_PER_RELATION = 200
+MAX_CHECKS_PER_RELATION = 200
 AUTOVACUUM_OVERRIDES = (
     "autovacuum_vacuum_max_threshold",
     "autovacuum_vacuum_threshold",
@@ -411,6 +412,27 @@ def _schema_snapshot_payload(s: pgeye_pb2.RelationSchemaSnapshot) -> dict[str, o
         )
     return {
         "table_comment": s.table_comment,
+        "planner_metadata": {
+            "limitations": list(s.planner_limitations),
+            "unmodeled_schemas": list(s.unmodeled_schemas),
+            "checks_incomplete": s.checks_incomplete or len(s.checks) > MAX_CHECKS_PER_RELATION,
+            "checks": [
+                {
+                    "name": c.name,
+                    "expression": c.expression,
+                    "validated": c.validated,
+                    "no_inherit": c.no_inherit,
+                }
+                for c in s.checks[:MAX_CHECKS_PER_RELATION]
+            ],
+            "collation": s.database_collation,
+            "reloptions": list(s.relation_options),
+            "access_method": s.access_method,
+            "partition_definition": s.partition_definition,
+            "rewrite_rules": list(s.rewrite_rules),
+            "database_tablespace_options": list(s.database_tablespace_options),
+            "tablespace_options": list(s.tablespace_options) if s.has_tablespace else None,
+        },
         "is_partitioned": s.is_partitioned,
         "is_hypertable": s.is_hypertable,
         "partition_strategy": display_label(
@@ -435,6 +457,9 @@ def _schema_snapshot_payload(s: pgeye_pb2.RelationSchemaSnapshot) -> dict[str, o
                 "nullable": c.nullable,
                 **({"not_null_unvalidated": True} if c.not_null_unvalidated else {}),
                 "default_expr": c.default_expr,
+                **({"identity": c.identity} if c.identity else {}),
+                **({"generated": c.generated} if c.generated else {}),
+                **({"collation": c.collation} if c.collation else {}),
                 "comment": c.comment,
             }
             for c in s.columns[:MAX_COLUMNS_PER_RELATION]
@@ -449,7 +474,22 @@ def _schema_snapshot_payload(s: pgeye_pb2.RelationSchemaSnapshot) -> dict[str, o
                 "method": i.method,
                 "columns": list(i.columns),
                 "is_exclusion": i.is_exclusion,
+                **(
+                    {"exclusion_definition": i.exclusion_definition}
+                    if i.exclusion_definition
+                    else {}
+                ),
+                **({"referenced_by_fk": True} if i.referenced_by_fk else {}),
+                **({"constraint": i.constraint_backed} if i.HasField("constraint_backed") else {}),
+                **(
+                    {"parent_schema": i.parent_schema, "parent_index": i.parent_index}
+                    if i.parent_index
+                    else {}
+                ),
                 **({"is_immediate": i.is_immediate} if i.HasField("is_immediate") else {}),
+                "attribute_names": list(i.attribute_names),
+                "index_oid": i.index_oid,
+                "tablespace_options": list(i.tablespace_options) if i.has_tablespace else None,
                 **({"key_columns": list(i.key_columns)} if i.key_columns else {}),
             }
             for i in s.indexes[:MAX_INDEXES_PER_RELATION]
@@ -465,6 +505,7 @@ def _schema_snapshot_payload(s: pgeye_pb2.RelationSchemaSnapshot) -> dict[str, o
                 "ref_schema": fk.ref_schema,
                 "ref_relation": fk.ref_relation,
                 "inherited": fk.inherited,
+                **({"ref_index": fk.ref_index} if fk.ref_index else {}),
                 **({"not_enforced": True} if fk.not_enforced else {}),
                 **({"ref_columns": list(fk.ref_columns)} if fk.ref_columns else {}),
             }
@@ -567,6 +608,7 @@ def _upsert_relation_schemas(
         update_fields=[
             "sampled_at",
             "table_comment",
+            "planner_metadata",
             "is_partitioned",
             "is_hypertable",
             "partition_strategy",
@@ -617,6 +659,7 @@ def _upsert_column_stats(
             target_id=target_id,
             sampled_at=stamp,
             extended_sampled_at=stamp if has_extended else None,
+            index_oid=s.index_oid or None,
             database=s.database,
             schema=s.schema,
             relation=s.relation,
@@ -676,7 +719,7 @@ def _upsert_column_stats(
         scalar_at, extended_at = stored.get(key, (None, None))
         fields: tuple[str, ...] = ()
         if scalar_at is None or scalar_at <= row.sampled_at:
-            fields = ("sampled_at", "columns", "columns_truncated", "via_helper")
+            fields = ("sampled_at", "columns", "columns_truncated", "via_helper", "index_oid")
         extended = successful.get(key)
         if extended and (extended_at is None or extended_at <= extended.sampled_at):
             row.extended_statistics = extended.extended_statistics
@@ -1165,6 +1208,8 @@ def _persist_cursor_deltas(
             cur.source_epoch = epoch
         if isinstance(cur, TableStatsCursor) and isinstance(d, TableCounters):
             cur.frozen_xid_age = d.frozen_xid_age
+        if isinstance(cur, IndexSizeCursor) and isinstance(d, pgeye_pb2.IndexSizeSnapshot):
+            cur.index_oid = d.index_oid or None
         if isinstance(cur, RelationSizeCursor) and isinstance(d, pgeye_pb2.RelationSizeSnapshot):
             for field in _PLANNER_SIZE_FIELDS:
                 setattr(cur, field, getattr(d, field) if d.HasField(field) else None)
@@ -1205,6 +1250,8 @@ def _persist_cursor_deltas(
     cursor_fields = ["last_sampled_at", *spec.counter_fields]
     if spec.counter_fields:
         cursor_fields.append("source_epoch")
+    if spec is _INDEX_SIZE_SPEC:
+        cursor_fields.append("index_oid")
     if spec is _RELATION_SIZE_SPEC:
         cursor_fields.extend(_PLANNER_SIZE_FIELDS)
     if spec is _TABLE_STATS_SPEC:
